@@ -577,6 +577,19 @@ export async function runCommand(input, ctx) {
         if (agent.orch?.state !== 'planning' || !permissions.planning) return ui.notice('  No orchestration plan to approve. /orch <goal> makes one.');
         return runOrch(ctx);
       }
+      // After a run, "retry <task>" tries a failed task again, with what the user adds; the tasks done stay
+      // done. At any other time those words start a new goal.
+      if (word === 'retry' && rest.length >= 2 && agent.orch?.state === 'done') {
+        let task;
+        try {
+          task = agent.board.reset(rest[1], rest.slice(2).join(' '));
+        } catch (err) {
+          return ui.notice(`  ${err.message}`);
+        }
+        agent.orch = { ...agent.orch, state: 'approved', resume: true };
+        ui.notice(`  ${task.id} goes back to the workers${rest.length > 2 ? ', with your note' : ''}; the tasks that waited for it follow.`);
+        return { prompt: `Run the approved orchestration again for: ${agent.orch.goal} (${task.id} is retried)`, label: `/orch retry ${task.id}` };
+      }
       if (rest.length === 1 && ['off', 'cancel', 'stop'].includes(word)) {
         if (agent.orch?.state !== 'planning') return ui.notice('  No orchestration is being planned.');
         agent.orch = null;

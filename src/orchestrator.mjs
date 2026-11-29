@@ -206,6 +206,20 @@ export async function runOrchestration({ agent, plan, signal, ui }) {
   const attempts = Math.max(1, Math.floor(Number(agent.config.orchAttempts)) || ORCH_ATTEMPTS);
   const models = tierModels(agent.config, agent.provider?.id);
   const line = (text) => ui.toolLine?.(text);
+  // What the user is told even when they are not watching (a push on the phone): a task that failed for good,
+  // and a project whose tasks are all done.
+  const emit = (event) => {
+    try {
+      agent.onOrch?.(event);
+    } catch {}
+  };
+  const finish = (task, lane, ok, result) => {
+    board.finish(task.id, lane, ok, result);
+    if (!ok && !stopped()) emit({ kind: 'failed', task });
+    const mine = board.tasks.filter((t) => t.project === task.project);
+    if (ok && mine.every((t) => t.status === 'done')) emit({ kind: 'project-done', project: task.project ?? '', done: mine.length });
+    return task;
+  };
   const stopped = () => signal?.aborted || Boolean(agent.budgetStop);
 
   async function runTask(task, lane) {
@@ -213,7 +227,7 @@ export async function runOrchestration({ agent, plan, signal, ui }) {
     task.attempts = [];
     let feedback = '';
     for (let n = 0; n < attempts; n++) {
-      if (stopped()) return board.finish(task.id, lane, false, agent.budgetStop ?? 'Stopped by the user.');
+      if (stopped()) return finish(task, lane, false, agent.budgetStop ?? 'Stopped by the user.');
       const tier = tierAt(task.tier, n);
       const worker = await agent.runWorker({ prompt: workerPrompt(task, board, { cwd, feedback }), label: `${task.id} ${task.title}`, model: models[tier], name: lane, cwd });
       const record = { tier, model: worker.model, status: worker.status, spent: worker.spent, check: null };
@@ -222,27 +236,27 @@ export async function runOrchestration({ agent, plan, signal, ui }) {
       agent.orchChanged?.();
       if (worker.status !== 'completed') {
         // Stopped by the user or the budget: not a reason to try again.
-        if (stopped() || /stopped/.test(worker.status)) return board.finish(task.id, lane, false, `${lane} was ${worker.status} on ${worker.model}.`);
+        if (stopped() || /stopped/.test(worker.status)) return finish(task, lane, false, `${lane} was ${worker.status} on ${worker.model}.`);
         feedback = `Attempt ${n + 1} (${worker.model}) ended without finishing: ${worker.status}.`;
         line(`${task.id}: attempt ${n + 1} on ${worker.model} ${worker.status}`);
         continue;
       }
       if (!task.check) {
         line(`${task.id} done on ${worker.model} (no check)`);
-        return board.finish(task.id, lane, true, `${worker.report}\n\n(No check was set for this task; the result is the worker's own report.)`);
+        return finish(task, lane, true, `${worker.report}\n\n(No check was set for this task; the result is the worker's own report.)`);
       }
       const check = await agent.runCheck(task.check, { cwd, signal });
       record.check = { ok: check.ok, output: tail(check.output) };
       agent.orchChanged?.();
       if (check.ok) {
         line(`${task.id} done on ${worker.model}: \`${task.check}\` passed`);
-        return board.finish(task.id, lane, true, `${worker.report}\n\nCheck passed: \`${task.check}\` (attempt ${n + 1}, ${worker.model}).`);
+        return finish(task, lane, true, `${worker.report}\n\nCheck passed: \`${task.check}\` (attempt ${n + 1}, ${worker.model}).`);
       }
-      if (check.refused) return board.finish(task.id, lane, false, `The check \`${task.check}\` was not run: ${check.output}`);
+      if (check.refused) return finish(task, lane, false, `The check \`${task.check}\` was not run: ${check.output}`);
       line(`${task.id}: \`${task.check}\` failed after attempt ${n + 1} on ${worker.model}`);
       feedback = `Attempt ${n + 1} (${worker.model}) reported:\n${worker.report}\n\nThen \`${task.check}\` failed:\n${tail(check.output)}`;
     }
-    return board.finish(task.id, lane, false, `Failed after ${attempts} attempt(s).\n${feedback}`);
+    return finish(task, lane, false, `Failed after ${attempts} attempt(s).\n${feedback}`);
   }
 
   async function lane(index) {
@@ -254,7 +268,7 @@ export async function runOrchestration({ agent, plan, signal, ui }) {
       try {
         await runTask(task, name);
       } catch (err) {
-        if (task.status === 'active') board.finish(task.id, name, false, `The orchestrator hit an error: ${err.message}`);
+        if (task.status === 'active') finish(task, name, false, `The orchestrator hit an error: ${err.message}`);
       }
       agent.orchChanged?.();
     }
@@ -279,4 +293,4 @@ Now report to the user. You may only look in this turn: read files and diffs to 
 }
 
 /** Shown with /orch on its own. */
-export const ORCH_HELP = '  /orch <goal> plans the work for workers on models by difficulty, each task with a check; nothing is changed.\n  /orch go runs the approved plan: code runs every check, retries and moves a failing task up a tier. /orch off cancels.';
+export const ORCH_HELP = '  /orch <goal> plans the work for workers on models by difficulty, each task with a check; nothing is changed.\n  /orch go runs the approved plan: code runs every check, retries and moves a failing task up a tier. /orch off cancels.\n  /orch retry <task> [note] tries a failed task again, with your note; what waited for it follows.';

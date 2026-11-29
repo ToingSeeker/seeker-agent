@@ -151,6 +151,20 @@ export class Board {
     if (any) this.#changed();
   }
 
+  /** Puts a failed task back to be done again, with a note added to its detail when one is given. */
+  reset(id, note = '') {
+    const task = this.#find(id);
+    if (task.status !== 'failed') throw new Error(`Task "${task.id}" is ${this.statusOf(task)}; only a failed task can be tried again.`);
+    task.status = 'pending';
+    task.owner = null;
+    task.result = '';
+    task.attempts = [];
+    const said = text(note, 2000);
+    if (said) task.detail = `${task.detail}\n\nNote from the user for this try: ${said}`.trim();
+    this.#changed();
+    return task;
+  }
+
   note(by, said) {
     const body = text(said, 1000);
     if (!body) throw new Error('A note needs "text".');

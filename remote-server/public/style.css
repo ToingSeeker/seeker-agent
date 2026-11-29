@@ -2230,6 +2230,196 @@ button.stat:active {
 .crew-row.ended b {
   color: var(--sk-warning);
 }
+/* The orchestrator's dashboard: progress, projects, and every task with its tier, model and check. */
+.ev.orch .node {
+  color: var(--sk-primary);
+  background-image: linear-gradient(var(--sk-primary-soft), var(--sk-primary-soft));
+}
+.ev.orch .headline {
+  gap: 8px;
+}
+.ev.orch .title {
+  color: var(--sk-primary);
+}
+.ev.orch .sub.warn {
+  color: var(--sk-warning);
+}
+.orch-goal {
+  display: block;
+  font-weight: 600;
+  margin: 2px 0 6px;
+  overflow-wrap: anywhere;
+}
+.orch-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  background: var(--sk-surface-elevated);
+  color: var(--sk-text-secondary);
+}
+.orch-pill.tier-easy,
+.orch-pill.state-done {
+  background: var(--sk-success-soft);
+  color: var(--sk-success);
+}
+.orch-pill.tier-normal,
+.orch-pill.state-running {
+  background: var(--sk-primary-soft);
+  color: var(--sk-primary);
+}
+.orch-pill.tier-hard,
+.orch-pill.state-warn {
+  background: var(--sk-danger-soft);
+  color: var(--sk-danger);
+}
+.orch-pill.state-plan {
+  background: var(--sk-reasoning-soft);
+  color: var(--sk-reasoning);
+}
+.orch-bar {
+  display: flex;
+  height: 6px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--sk-surface-elevated);
+  margin: 4px 0 6px;
+}
+.orch-bar i {
+  display: block;
+  height: 100%;
+}
+.orch-bar .b-done {
+  background: var(--sk-success);
+}
+.orch-bar .b-active {
+  background: var(--sk-primary);
+}
+.orch-bar .b-failed {
+  background: var(--sk-danger);
+}
+.orch-proj {
+  margin-top: 10px;
+}
+.orch-ph {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  min-width: 0;
+}
+.orch-ph .orch-pill {
+  margin-left: auto;
+}
+.orch-task {
+  border: 1px solid var(--sk-border-subtle);
+  border-radius: var(--sk-radius-md);
+  background: var(--sk-surface);
+  padding: 8px 10px;
+  margin-bottom: 6px;
+}
+.orch-task.plan {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.orch-task.s-active {
+  border-color: rgba(255, 138, 0, 0.45);
+}
+.orch-task.s-failed {
+  border-color: rgba(241, 109, 118, 0.45);
+}
+.orch-task.s-blocked,
+.orch-task.s-pending {
+  opacity: 0.7;
+}
+.orch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.orch-row .grow,
+.orch-task.plan .grow {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.orch-mark {
+  width: 16px;
+  text-align: center;
+  flex: none;
+}
+.orch-task.s-done .orch-mark {
+  color: var(--sk-success);
+}
+.orch-task.s-active .orch-mark {
+  color: var(--sk-primary);
+}
+.orch-task.s-failed .orch-mark {
+  color: var(--sk-danger);
+}
+.orch-id {
+  font-family: var(--sk-font-mono, ui-monospace, Menlo, monospace);
+  color: var(--sk-text-muted);
+  font-size: 12px;
+  flex: none;
+}
+.orch-meta {
+  display: block;
+  color: var(--sk-text-muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.orch-meta .ok {
+  color: var(--sk-success);
+}
+.orch-meta .bad {
+  color: var(--sk-danger);
+}
+.orch-check {
+  color: var(--sk-text-secondary);
+}
+.orch-detail {
+  margin: 8px 0 0 24px;
+  display: grid;
+  gap: 6px;
+}
+.orch-log {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  border-radius: var(--sk-radius-sm);
+  background: var(--sk-bg);
+  border: 1px solid var(--sk-border-subtle);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 180px;
+  overflow: auto;
+  color: var(--sk-text-secondary);
+}
+.orch-log.bad {
+  border-color: rgba(241, 109, 118, 0.35);
+}
+.orch-result {
+  margin: 0;
+  color: var(--sk-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.orch-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
 .ev.queued .node {
   color: var(--sk-primary);
   background-image: linear-gradient(var(--sk-primary-soft), var(--sk-primary-soft));

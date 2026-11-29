@@ -2622,6 +2622,143 @@ function crewEntry(meta) {
   );
 }
 
+// The orchestrator's dashboard (meta.orch, from the Mac; src/orchestrator.mjs). While it is planned: the
+// tasks of the proposed plan by project, with Run and Cancel. While it runs and after: progress, cost, every
+// task with its tier, model and check, a stop for a running worker, and — tapped open — each attempt with the
+// check's output; a failed task can be retried, with a note or without.
+const ORCH_MARK = { done: '✓', active: '◐', failed: '✕', blocked: '⊘', pending: '○' };
+const ORCH_WORD = { planning: 'Awaiting approval', approved: 'Starting', running: 'Running', done: 'Finished' };
+
+function orchEntry(meta) {
+  const orch = meta.orch;
+  if (!orch) return null;
+  const up = state.linked && state.online;
+  const busy = agentState(meta).busy;
+  const time = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
+  const say = (text) => () => sendText(meta.id, text);
+  const tier = (t) => h('span', { class: `orch-pill tier-${t}` }, t);
+  const byProject = (tasks) => {
+    const groups = new Map();
+    for (const t of tasks) groups.set(t.project, [...(groups.get(t.project) ?? []), t]);
+    return [...groups];
+  };
+  const head = (word, tone) => h('div', { class: 'headline' }, h('span', { class: 'title' }, 'Orchestrator'), h('span', { class: `orch-pill state-${tone}` }, word), tone === 'running' && runningDots());
+
+  if (orch.state === 'planning') {
+    const plan = orch.plan;
+    return h(
+      'li',
+      { class: 'ev orch' },
+      h('span', { class: 'node', icon: 'layers' }),
+      h(
+        'div',
+        { class: 'body' },
+        head(ORCH_WORD.planning, 'plan'),
+        h('span', { class: 'orch-goal' }, orch.goal),
+        !plan && h('span', { class: `sub${orch.planError ? ' warn' : ''}` }, orch.planError ? `The plan cannot run yet: ${orch.planError}` : busy ? 'The lead is looking around and writing the plan…' : 'No plan yet.'),
+        plan && h('span', { class: 'sub' }, `${plan.length} task(s) · ${new Set(plan.map((t) => t.project)).size} project(s) · ${orch.workers} worker(s)`),
+        plan &&
+          byProject(plan).map(([project, tasks]) =>
+            h(
+              'div',
+              { class: 'orch-proj' },
+              h('div', { class: 'orch-ph' }, h('b', {}, project), h('span', { class: 'muted small' }, `${tasks.length} task(s)`)),
+              tasks.map((t) =>
+                h('div', { class: 'orch-task plan' }, h('span', { class: 'orch-id' }, t.id), h('span', { class: 'grow' }, t.title, t.deps.length > 0 && h('span', { class: 'muted small line' }, `after ${t.deps.join(', ')}`), h('span', { class: 'mono small line orch-check' }, t.check ? `check: ${t.check}` : 'no check')), tier(t.tier)),
+              ),
+            ),
+          ),
+        h(
+          'div',
+          { class: 'orch-actions' },
+          h('button', { class: 'btn small', type: 'button', disabled: !up || busy, onclick: say('/orch off') }, 'Cancel'),
+          h('button', { class: 'btn small primary', type: 'button', disabled: !up || busy || !plan, onclick: say('/orch go') }, 'Approve & run'),
+        ),
+      ),
+    );
+  }
+
+  const tasks = orch.tasks ?? [];
+  const c = orch.counts ?? {};
+  const total = tasks.length || 1;
+  const tone = orch.state === 'done' ? (c.failed || c.blocked ? 'warn' : 'done') : 'running';
+  const elapsed = orch.startedAt ? Math.max(0, Math.round(((orch.endedAt ?? Date.now()) - orch.startedAt) / 1000)) : 0;
+  const counts = [c.done && `${c.done} done`, c.active && `${c.active} running`, c.failed && `${c.failed} failed`, c.blocked && `${c.blocked} blocked`, c.pending && `${c.pending} waiting`].filter(Boolean).join(' · ');
+  state.orchOpen ??= new Set();
+  const row = (t) => {
+    const open = state.orchOpen.has(`${meta.id}/${t.id}`);
+    const last = t.attempts.at(-1);
+    const toggle = () => (open ? state.orchOpen.delete(`${meta.id}/${t.id}`) : state.orchOpen.add(`${meta.id}/${t.id}`), render(true));
+    return h(
+      'div',
+      { class: `orch-task s-${t.status}`, 'data-key': `orch-${meta.id}-${t.id}` },
+      h(
+        'button',
+        { class: 'orch-row', type: 'button', 'aria-expanded': String(open), 'aria-label': `${t.id} ${t.title}, ${t.status}`, onclick: toggle },
+        h('span', { class: 'orch-mark' }, ORCH_MARK[t.status] ?? '○'),
+        h('span', { class: 'orch-id' }, t.id),
+        h(
+          'span',
+          { class: 'grow' },
+          t.title,
+          h(
+            'span',
+            { class: 'orch-meta' },
+            t.attempts.length > 1 ? t.attempts.map((a) => a.model).filter((m, i, all) => m !== all[i - 1]).join(' → ') : t.model ?? 'not started',
+            last?.check && h('span', { class: last.check.ok ? 'ok' : 'bad' }, ` · check ${last.check.ok ? '✓' : '✗'}`),
+            t.attempts.length > 0 && ` · ${t.attempts.length} attempt${t.attempts.length > 1 ? 's' : ''}`,
+            t.worker && ` · working ${time(t.worker.seconds)}`,
+            t.status === 'blocked' && ' · waits for a failed task',
+          ),
+        ),
+        tier(t.tier),
+      ),
+      open &&
+        h(
+          'div',
+          { class: 'orch-detail' },
+          t.check && h('span', { class: 'mono small line' }, `check: ${t.check}`),
+          t.attempts.map((a, i) => h('div', { class: 'orch-attempt' }, h('span', { class: 'small' }, h('b', {}, `${i + 1}. ${a.model}`), ` (${a.tier}) · ${a.status} · ${a.spent}`), a.check && h('pre', { class: `orch-log ${a.check.ok ? 'ok' : 'bad'}` }, a.check.output || (a.check.ok ? 'passed' : 'failed')))),
+          t.result && h('p', { class: 'small orch-result' }, t.result),
+        ),
+      (t.worker || (t.status === 'failed' && orch.state === 'done')) &&
+        h(
+          'div',
+          { class: 'orch-actions' },
+          t.worker && h('button', { class: 'btn small', type: 'button', disabled: !up, 'aria-label': `Stop ${t.id}`, onclick: (event) => ((event.currentTarget.disabled = true), command('stop_helper', { ws: meta.id, helper: t.worker.id })) }, 'Stop'),
+          t.status === 'failed' && orch.state === 'done' && h('button', { class: 'btn small', type: 'button', disabled: !up || busy, onclick: () => ((input.value = `/orch retry ${t.id} `), grow(), input.focus()) }, 'Answer'),
+          t.status === 'failed' && orch.state === 'done' && h('button', { class: 'btn small primary', type: 'button', disabled: !up || busy, onclick: say(`/orch retry ${t.id}`) }, 'Retry'),
+        ),
+    );
+  };
+  return h(
+    'li',
+    { class: 'ev orch' },
+    h('span', { class: 'node', icon: 'layers' }),
+    h(
+      'div',
+      { class: 'body' },
+      head(ORCH_WORD[orch.state] ?? orch.state, tone),
+      h('span', { class: 'orch-goal' }, orch.goal),
+      h('div', { class: 'orch-bar', role: 'img', 'aria-label': counts }, ['done', 'active', 'failed'].map((k) => (c[k] ? h('i', { class: `b-${k}`, style: `width:${(100 * c[k]) / total}%` }) : null))),
+      h('span', { class: 'sub' }, counts, elapsed > 0 && ` · ${time(elapsed)}`),
+      h('span', { class: 'sub' }, `${orch.spent}${orch.budget ? ` of ${orch.budget}` : ''}`, orch.running > 0 && ` · ${orch.running} worker(s) at work`),
+      orch.stopped && h('span', { class: 'sub warn' }, orch.stopped),
+      byProject(tasks).map(([project, list]) => {
+        const branch = orch.projects?.find((p) => p.name === project)?.branch;
+        const done = list.filter((t) => t.status === 'done').length;
+        const needs = list.some((t) => t.status === 'failed');
+        return h(
+          'div',
+          { class: 'orch-proj' },
+          h('div', { class: 'orch-ph' }, h('b', {}, project), branch && h('span', { class: 'mono small muted' }, branch), h('span', { class: `orch-pill ${needs ? 'state-warn' : done === list.length ? 'state-done' : 'state-plan'}` }, needs ? 'needs you' : `${done}/${list.length}`)),
+          list.map(row),
+        );
+      }),
+    ),
+  );
+}
+
 /** What waits for the task in progress to end, at the foot of the timeline. */
 function queuedEntry(queue) {
   if (!queue?.items.length) return null;
@@ -2701,7 +2838,7 @@ function session(ws) {
             ),
           ]
         : items.length || pending || st.busy || ws.queue?.items.length
-          ? timeline(ws, items, [pending ? waitingEntry(pending) : workingEntry(meta), crewEntry(meta), queuedEntry(ws.queue)])
+          ? timeline(ws, items, [pending ? waitingEntry(pending) : workingEntry(meta), meta.orch?.state === 'running' ? null : crewEntry(meta), orchEntry(meta), queuedEntry(ws.queue)])
           : [h('div', { class: 'empty' }, 'Nothing has happened in this conversation yet.')];
   // The head stays where it is while the body below it scrolls: see draw().
   const head = [
@@ -3846,6 +3983,8 @@ function slashCommands() {
     { name: '/plan go', about: 'carry out the plan it proposed', off: busy, run: run('/plan go') },
     { name: '/swarm', about: 'big work by a team: type the goal, it plans the tasks', off: busy, run: fill('/swarm') },
     { name: '/swarm go', about: 'start the workers on the swarm plan', off: busy, run: run('/swarm go') },
+    { name: '/orch', about: 'orchestrator: type the goal; tasks get a model by difficulty and a check', off: busy, run: fill('/orch') },
+    { name: '/orch go', about: 'run the orchestrator plan: workers, checks, retries', off: busy, run: run('/orch go') },
     { name: '/board', about: 'the task board: tasks, workers, results', off: busy, run: run('/board') },
     { name: '/status', about: 'model, context and approval mode', off: busy, run: run('/status') },
     { name: '/skills', about: 'list skills; run one with /<name>', off: busy, run: run('/skills') },
