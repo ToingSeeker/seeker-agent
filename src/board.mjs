@@ -82,7 +82,11 @@ export class Board {
       const unknown = deps.filter((d) => !known.has(d));
       if (unknown.length) throw new Error(`Task "${title}" depends on ${unknown.map((d) => `"${d}"`).join(', ')}, which is not on the board before it. A task can only wait for one added earlier.`);
       known.add(id);
-      fresh.push({ id, title, detail: text(item?.detail ?? item?.description), deps, status: 'pending', owner: null, result: '', by });
+      const task = { id, title, detail: text(item?.detail ?? item?.description), deps, status: 'pending', owner: null, result: '', by };
+      // An orchestrator's task (src/orchestrator.mjs) also says how hard it is and what checks it.
+      if (item?.tier) task.tier = String(item.tier);
+      if (item?.check) task.check = text(item.check, 400);
+      fresh.push(task);
     }
     this.tasks.push(...fresh);
     this.#changed();
@@ -185,7 +189,7 @@ export class Board {
     const head = `${this.tasks.length} task(s): ${Object.entries(c).filter(([, n]) => n).map(([s, n]) => `${n} ${s}`).join(', ')}`;
     const rows = this.tasks.map((t) => {
       const status = this.statusOf(t);
-      const parts = [`${BOARD_MARK[status]} ${t.id} ${t.title}`];
+      const parts = [`${BOARD_MARK[status]} ${t.id}${t.tier ? ` [${t.model ?? t.tier}]` : ''} ${t.title}`];
       if (t.deps.length) parts.push(`(after ${t.deps.join(', ')})`);
       if (t.owner) parts.push(`— ${t.owner}`);
       let row = parts.join(' ');

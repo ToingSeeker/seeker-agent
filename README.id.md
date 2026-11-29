@@ -201,6 +201,10 @@ terbaru dan permintaanmu disimpan kata demi kata. Ubah pengaturan ini dengan `/c
 - `cacheTtl` (`1h`) — berapa lama Anthropic menyimpan cache percakapan di antara permintaan: `5m` atau `1h`,
   hanya dua itu yang tersedia. Satu jam lebih mahal saat ditulis dan bertahan melewati jeda — membaca jawaban,
   izin yang menunggumu. `5m` lebih murah kalau kamu tidak pernah berhenti lebih lama dari itu.
+- `orchTiers` (kosong) — model untuk tiap tier `/orch`, misalnya `easy=haiku,normal=sonnet,hard=opus`. Isinya
+  model atau `provider:model`. Tier yang tidak diisi memakai Haiku, Sonnet atau Opus di Claude Code dan Anthropic.
+  Di provider lain, tier itu jalan di tempat pembantu jalan. `orchAttempts` (`3`) — berapa kali sebuah tugas
+  dicoba sebelum dinyatakan gagal.
 - `swarmBudget` (kosong) — batas belanja para pembantu (`task`: pembantu, worker, reviewer, seperti di `/swarm`)
   selama SEEKER menjawab satu pesan: token (`500k`, `2m`) atau dolar (`$2`). Begitu terlewati, pembantu yang
   sedang jalan dihentikan, tidak ada yang baru dimulai, dan SEEKER menjawab dengan apa yang sudah selesai;
@@ -730,6 +734,16 @@ Matikan dengan `--no-checkpoints` atau `/config checkpoints off`.
   apa yang selesai, apa yang gagal, temuan reviewer, dan apa yang belum dicek siapa pun. `/swarm off`
   membatalkan sebelum mulai. Branch worktree dibiarkan untuk kamu merge. Di HP, `/swarm`, `/swarm go` dan
   `/board` ada di menu `/` aplikasinya.
+- **`/orch <tujuan>`: orchestrator.** Mirip `/swarm`, tapi rencananya dijalankan oleh kode, bukan oleh model.
+  SEEKER menyalakan plan mode dan mengusulkan tugas. Tiap tugas punya **tier** (`easy`, `normal`, `hard`) yang
+  menentukan model worker, dan **check**: perintah yang exit 0 hanya kalau tugasnya benar. Sebelum ada yang
+  jalan, `/orch go` (atau `/plan go`) menampilkan setiap tugas beserta check-nya. Setelah itu, tiap tugas
+  dikerjakan worker dengan model sesuai tier-nya, lalu check-nya dijalankan dengan izin perintah yang biasa.
+  Kalau check gagal, percobaan berikutnya diberi tahu error-nya. Setelah dua kali gagal, tugas naik satu tier.
+  Setelah `orchAttempts` kali, tugas itu gagal, dan tugas yang menunggunya tidak pernah dimulai. Lead melapor
+  dalam giliran yang hanya boleh melihat, jadi orchestrator sendiri tidak pernah mengubah file. Dengan Claude Code
+  atau Anthropic, tier-nya otomatis memakai Haiku, Sonnet dan Opus. Atur sendiri lewat `orchTiers`. `/orch off`
+  membatalkan sebelum mulai.
 - **Memantau para pembantu.** Selama pembantu bekerja, panel di atas kotak input menampilkan masing-masing:
   apa yang sedang dikerjakannya (tugas worker di papan), berapa yang sudah dipakai dan sudah berapa lama, dan
   bagaimana akhirnya. Di HP daftar yang sama muncul sebagai kartu di timeline sesi, dengan tombol **Stop**

@@ -5,7 +5,8 @@ import path from 'node:path';
 import { describeExternal } from './external-tools.mjs';
 import { SubdirectoryHints } from './context-files.mjs';
 import { decide, fallbackChain, reasonText } from './failover.mjs';
-import { LOOKING, PLAN_NOTE, TALK_NOTE, TALK_PLAN_NOTE } from './permissions.mjs';
+import { LOOKING, ORCH_LOOKING, PLAN_NOTE, TALK_NOTE, TALK_PLAN_NOTE } from './permissions.mjs';
+import { orchReport, runOrchestration } from './orchestrator.mjs';
 import { findSecrets, keyHint, redactSecrets, secretKind } from './secrets.mjs';
 import { buildSystemPrompt } from './prompt.mjs';
 import { createProvider, keyPool, providerDefs } from './providers.mjs';
@@ -99,6 +100,8 @@ export class Agent {
     this.boardActor = null;
     // The goal of a /swarm being planned (src/swarm.mjs), until its plan is approved or cancelled.
     this.swarm = null;
+    // An orchestration (src/orchestrator.mjs): { goal, plan, state: 'planning'|'approved'|'running'|'done' }.
+    this.orch = null;
     // True while the user talks to it from the phone (talk mode, src/remote.mjs): replies are read out to them.
     this.talking = false;
     // What this agent's replies have cost (src/budget.mjs), and — for the lead — what its helpers
@@ -876,6 +879,104 @@ export class Agent {
     return results;
   }
 
+  /**
+   * One worker of an orchestration (src/orchestrator.mjs): a helper on `model` ("model",
+   * "provider:model", or '' for where helpers run) working in `cwd`, shown in the crew as `name`.
+   * It cannot start helpers, ask the user or take tasks from the board: the orchestrator hands
+   * it its task. Approval questions are put one at a time and say whose they are.
+   * @returns {Promise<{ status: string, report: string, spent: object, model: string }>}
+   */
+  async runWorker({ prompt, label, model = '', name = 'worker', cwd = this.cwd }) {
+    const { ui } = this;
+    const on = await this.#helperTarget(model || String(this.config.subagentModel ?? '').trim(), { what: `The orchestrator's model "${model}"` });
+    const quiet = new Proxy({}, { get: (_, key) => (key === 'answerStream' ? () => ({ push() {}, flush() {} }) : key === 'c' ? ui.c : key === 'error' || key === 'warn' ? (text) => ui.toolLine(ui.c.dim(`${name}: ${String(text).trim()}`)) : () => {}) });
+    const permissions = {
+      mayLearn: () => false,
+      check: (tool, args, opts) => {
+        if (tool.risk === 'read') return this.permissions.check(tool, args, { cwd, ...opts });
+        const asked = (this.orchAsks ?? Promise.resolve()).then(() => {
+          ui.toolLine(`${ui.c.dim(`${name}:`)} ${tool.verbs?.[0] ?? tool.name} ${String(tool.summary?.(args) ?? '').slice(0, 120)}`);
+          return this.permissions.check(tool, args, { cwd, ...opts });
+        });
+        this.orchAsks = asked.catch(() => {});
+        return asked;
+      },
+    };
+    const helper = new Agent({ config: { ...this.config, agents: false, model: on.model, maxSteps: Math.min(this.config.maxSteps, 40) }, ui: quiet, permissions, provider: on.provider, info: on.info, cwd });
+    helper.extraTools = this.extraTools;
+    helper.withheld = new Set([...this.withheld, 'task', 'board', 'ask_user', 'memory', 'skill_manage', 'cronjob_manage']);
+    helper.parent = this;
+    helper.shellHooks = this.shellHooks;
+    helper.allowReview = false;
+    helper.boardActor = name;
+    helper.budgeted = true;
+    this.helpers.add(helper);
+    this.#observe('subagent_start', { agent: null, description: label });
+    const member = this.#joinCrew(helper, name, label);
+    member.model = on.model;
+    let status = 'completed';
+    try {
+      await helper.runTurn(prompt);
+      if (helper.interrupted) status = helper.stoppedByUser ? 'stopped by the user' : this.budgetStop ? 'stopped' : 'interrupted';
+    } catch {
+      status = 'failed';
+    } finally {
+      this.helpers.delete(helper);
+      this.#leaveCrew(member, status);
+    }
+    const report = ([...helper.messages].reverse().find((m) => m.role === 'assistant' && m.content?.trim())?.content ?? '').trim();
+    this.#observe('subagent_stop', { agent: null, description: label, status, report: report.slice(0, 4000) });
+    return { status: status === 'completed' && !report ? 'failed' : status, report, spent: helper.spent, model: on.model };
+  }
+
+  /**
+   * Runs an orchestrator's check: the command goes through the usual approval for commands, then
+   * runs like the bash tool. `ok` only for exit code 0; `refused` when it was not allowed to run.
+   */
+  async runCheck(command, { cwd = this.cwd, signal } = {}) {
+    const bash = TOOLS.find((t) => t.name === 'bash');
+    const verdict = await this.permissions.check(bash, { command }, { cwd });
+    if (!verdict.ok) return { ok: false, refused: true, output: verdict.reason ?? 'not allowed' };
+    try {
+      const sandbox = this.config.sandbox ? { write: this.config.sandboxWrite ?? [], network: this.config.sandboxNetwork === true } : null;
+      const result = await bash.run({ command, timeout: 600 }, { cwd, signal, sandbox, backend: this.#backend() });
+      return { ok: result.note === 'exit 0', output: result.output };
+    } catch (err) {
+      return { ok: false, output: err.message };
+    }
+  }
+
+  /** An approved orchestration, carried out before the lead's report turn (see runTurn). */
+  async #orchestrate(signal) {
+    const { ui } = this;
+    const { goal, plan } = this.orch;
+    this.orch = { goal, plan, state: 'running' };
+    if (!this.board.empty) {
+      try {
+        this.board.clear();
+      } catch {}
+    }
+    this.board.add(plan.tasks, 'orchestrator');
+    ui.toolStart('Orchestrating', 'Orchestrated', goal);
+    ui.toolOpen();
+    try {
+      await runOrchestration({ agent: this, plan, signal, ui });
+    } catch (err) {
+      ui.toolLine(ui.c.yellow(`orchestration stopped: ${err.message}`));
+    }
+    const c = this.board.counts();
+    ui.toolStart('Orchestrating', 'Orchestrated', goal);
+    ui.toolDone(`${c.done}/${this.board.tasks.length} done${c.failed ? `, ${c.failed} failed` : ''}${c.blocked ? `, ${c.blocked} blocked` : ''}`, this.board.render({ results: false }), 20);
+    this.orch = { goal, plan, state: 'done' };
+    this.orchChanged();
+    return orchReport(goal, this.board, { budgetStop: this.budgetStop, interrupted: signal.aborted });
+  }
+
+  /** Tells the interface the orchestration moved on (a task taken, an attempt or a check finished). */
+  orchChanged() {
+    this.#crewChanged();
+  }
+
   async #runTool(call, signal) {
     const { ui } = this;
     const name = call.function?.name ?? '';
@@ -1207,6 +1308,11 @@ export class Agent {
     this.turn.message = message;
     if (!this.review) this.turnsSinceMemory++;
     ui.turnStart({ model: this.model });
+    // An approved orchestration is carried out by code first; the lead then reports on it, and may only look.
+    if (this.orch?.state === 'approved' && !this.parent && !this.review) {
+      message.content += `\n\n${await this.#orchestrate(signal)}`;
+      this.lookOnlyNext = ORCH_LOOKING;
+    }
     let compactions = 0;
     // A turn that may only look (/review): tools that change something are refused until it ends.
     const lookOnly = this.lookOnlyNext ?? null;

@@ -128,6 +128,9 @@ export const PLANNING = 'Not run: plan mode is on, so nothing is changed or exec
 export const LOOKING = 'Not run: you are a helper that may only look. Read, search and run commands that only read; report what you found instead of changing it.';
 
 /** What the model is told with each message while plan mode is on. */
+/** Given to the orchestrator's lead when, reporting on the workers, it tries to change something. */
+export const ORCH_LOOKING = 'Not run: in orchestrator mode you only plan and judge; the workers change files. Read and report what you found instead.';
+
 export const PLAN_NOTE = '[Plan mode is on. Look at what you need with the read-only tools, then answer with a plan: the steps in order, the files each one touches, and how the result will be checked. Do not change files or run commands that change anything; those are refused until the user approves the plan. One exception: a visual mockup or sketch (an HTML page, an SVG, a picture) may be written into ~/Downloads/SEEKER/mockups/, outside the project, for the user to look at.]';
 
 /**

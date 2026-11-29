@@ -35,6 +35,7 @@ export const COMMANDS = [
   ['/agents', 'Agents of your own: helpers with a role, a model and a set of tools'],
   ['/board', 'The task board SEEKER shares with its workers: tasks, who is on each, results'],
   ['/swarm', 'Big work by a team: /swarm <goal> plans tasks · /swarm go runs workers, a reviewer, a report'],
+  ['/orch', 'Orchestrator: /orch <goal> plans tasks with a tier and a check · /orch go runs them on models by tier · /orch off'],
   ['/sandbox', 'Run shell commands in a sandbox that writes only in the project: on · off'],
   ['/backend', 'Where shell commands run: local · docker:<image> · ssh:<host>[:<folder>]'],
   ['/effort', 'How hard the model works on a reply: low … max (Anthropic models)'],
@@ -302,6 +303,7 @@ export async function runCommand(input, ctx) {
       agent.state.todos = [];
       agent.board.clear();
       agent.swarm = null;
+      agent.orch = null;
       agent.usedTokens = 0;
       session.startNew();
       ui.notice('  Started a new conversation.');
@@ -529,11 +531,14 @@ export async function runCommand(input, ctx) {
         permissions.planning = false;
         // A plan made by /swarm is carried out the swarm's way: workers, a reviewer, a report.
         if (agent.swarm) return runSwarm(ctx);
+        // One made by /orch, by the orchestrator: code runs the tasks and their checks.
+        if (agent.orch?.state === 'planning') return runOrch(ctx);
         ui.notice('  Plan approved: SEEKER carries it out now, asking as usual.');
         return { prompt: 'The plan is approved. Carry it out now.' };
       }
       permissions.planning = word === 'off' ? false : word === 'on' ? true : !permissions.planning;
       if (!permissions.planning) agent.swarm = null;
+      if (!permissions.planning && agent.orch?.state === 'planning') agent.orch = null;
       ui.notice(permissions.planning ? '  Plan mode on: SEEKER looks and proposes; nothing is changed or run. /plan go carries the plan out, /plan off leaves.' : '  Plan mode off.');
       ui.screen?.render();
       return;
@@ -556,10 +561,35 @@ export async function runCommand(input, ctx) {
         return ui.notice('  Swarm cancelled; plan mode off. Nothing was changed.');
       }
       agent.swarm = { goal: arg };
+      agent.orch = null;
       permissions.planning = true;
       ui.screen?.render();
       ui.notice('  Swarm: SEEKER plans the tasks and changes nothing. /swarm go starts the workers, /swarm off cancels.');
       return { prompt: swarmPlanPrompt(arg), label: `/swarm ${arg}` };
+    }
+
+    case 'orch':
+    case 'orchestrate': {
+      const word = (rest[0] ?? '').toLowerCase();
+      const { ORCH_HELP, orchPlanPrompt } = await import('./orchestrator.mjs');
+      if (!arg) return ui.notice(agent.orch?.state === 'planning' ? `  Planning an orchestration for: ${agent.orch.goal}\n${ORCH_HELP}` : ORCH_HELP);
+      if (rest.length === 1 && ['go', 'run', 'approve', 'yes'].includes(word)) {
+        if (agent.orch?.state !== 'planning' || !permissions.planning) return ui.notice('  No orchestration plan to approve. /orch <goal> makes one.');
+        return runOrch(ctx);
+      }
+      if (rest.length === 1 && ['off', 'cancel', 'stop'].includes(word)) {
+        if (agent.orch?.state !== 'planning') return ui.notice('  No orchestration is being planned.');
+        agent.orch = null;
+        permissions.planning = false;
+        ui.screen?.render();
+        return ui.notice('  Orchestration cancelled; plan mode off. Nothing was changed.');
+      }
+      agent.swarm = null;
+      agent.orch = { goal: arg, state: 'planning' };
+      permissions.planning = true;
+      ui.screen?.render();
+      ui.notice('  Orchestrator: SEEKER plans the tasks, each with a tier and a check, and changes nothing. /orch go runs it, /orch off cancels.');
+      return { prompt: orchPlanPrompt(arg), label: `/orch ${arg}` };
     }
 
     case 'yolo':
@@ -935,6 +965,28 @@ async function runSwarm({ agent, ui }) {
   return { prompt: swarmRunPrompt(goal), label: '/swarm go' };
 }
 
+/**
+ * The approved orchestration plan, set going. The plan is read from the lead's last answer; one that
+ * does not parse is sent back to be written again, and plan mode stays on.
+ */
+async function runOrch({ agent, ui, permissions }) {
+  const { describePlan, parsePlan } = await import('./orchestrator.mjs');
+  const { goal } = agent.orch;
+  const answer = [...agent.messages].reverse().find((m) => m.role === 'assistant' && m.content?.trim())?.content ?? '';
+  let plan;
+  try {
+    plan = parsePlan(answer);
+  } catch (err) {
+    ui.warn(`  ⚠ The plan cannot be run: ${err.message} SEEKER asks for it again; nothing was changed.`);
+    return { prompt: `The plan cannot be run: ${err.message} Write the whole plan again, ending with the \`\`\`json block in the shape you were given. Change nothing.`, label: '/orch go' };
+  }
+  permissions.planning = false;
+  agent.orch = { goal, plan, state: 'approved' };
+  ui.screen?.render();
+  ui.notice(`  Orchestration approved: ${plan.tasks.length} task(s), ${plan.workers} worker(s). Code runs each check; the lead reports and changes nothing.\n${describePlan(plan)}`);
+  return { prompt: `Run the approved orchestration for: ${goal}`, label: '/orch go' };
+}
+
 /** A /command or /skill, not a message that merely starts with a path such as /Users/me/shot.png. */
 export const isSlashCommand = (text) => /^\/[^\s/]+(\s|$)/.test(text);
 
@@ -945,6 +997,7 @@ export const PHONE_COMMANDS = [
   ['/status', 'Show model, context and approval mode'],
   ['/review', 'Review a change without touching it: /review · staged · commit <sha> · <branch>'],
   ['/swarm', 'Big work by a team: /swarm <goal> plans · /swarm go runs it · /swarm off'],
+  ['/orch', 'Orchestrator: /orch <goal> plans · /orch go runs it with checks · /orch off'],
   ['/board', 'The task board: tasks, who is on each, results'],
   ['/context', 'What fills the context, part by part'],
   ['/usage', 'Tokens used: total, cached share, the last 7 days'],
@@ -962,7 +1015,7 @@ export const PHONE_COMMANDS = [
   ['/help', 'Show the commands that work from the phone'],
 ];
 
-const PHONE_SAFE = new Set(['init', 'status', 'compact', 'memory', 'cron', 'goal', 'loop', 'proactive', 'hb', 'heartbeat', 'plan', 'context', 'usage', 'agents', 'review', 'swarm']);
+const PHONE_SAFE = new Set(['init', 'status', 'compact', 'memory', 'cron', 'goal', 'loop', 'proactive', 'hb', 'heartbeat', 'plan', 'context', 'usage', 'agents', 'review', 'swarm', 'orch', 'orchestrate']);
 const PHONE_SETTINGS = new Set(['yolo', 'full', 'think', 'config', 'configure', 'settings', 'ctx']);
 const PHONE_ELSEWHERE = {
   model: 'Type /model on its own: the app opens its model list.',
@@ -971,7 +1024,7 @@ const PHONE_ELSEWHERE = {
   new: 'Type /new on its own.',
   clear: 'Type /new on its own.',
 };
-export const BUILT_IN = new Set(['help', '?', 'exit', 'quit', 'q', 'clear', 'new', 'compact', 'ctx', 'status', 'think', 'yolo', 'full', 'plan', 'context', 'usage', 'effort', 'sandbox', 'backend', 'agents', 'review', 'swarm', 'init', 'paste', 'provider', 'model', 'key', 'resume', 'mcp', 'skill', 'skills', 'configure', 'settings', 'config', 'goal', 'loop', 'proactive', 'hb', 'heartbeat', 'cron', 'hooks', 'mods', 'undo', 'rollback', 'memory', 'curator', 'restart']);
+export const BUILT_IN = new Set(['help', '?', 'exit', 'quit', 'q', 'clear', 'new', 'compact', 'ctx', 'status', 'think', 'yolo', 'full', 'plan', 'context', 'usage', 'effort', 'sandbox', 'backend', 'agents', 'review', 'swarm', 'orch', 'orchestrate', 'init', 'paste', 'provider', 'model', 'key', 'resume', 'mcp', 'skill', 'skills', 'configure', 'settings', 'config', 'goal', 'loop', 'proactive', 'hb', 'heartbeat', 'cron', 'hooks', 'mods', 'undo', 'rollback', 'memory', 'curator', 'restart']);
 
 /**
  * A /command or /skill typed on the phone. Returns what runCommand returns (`prompt`: run it as a message).
