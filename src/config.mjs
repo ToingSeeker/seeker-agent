@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseBackend, parseExclude } from './backend.mjs';
 import { budgetSetting } from './budget.mjs';
-import { parseTiers } from './orchestrator.mjs';
+import { parseProjects, parseTiers } from './orchestrator.mjs';
 
 export const VERSION = '0.4.0';
 // Under `node --test` with no SEEKER_HOME given, a scratch folder stands in: a test run must
@@ -83,6 +83,9 @@ export const DEFAULTS = {
   orchTiers: '',
   // How many times a task is tried before it fails: two on its own tier, then one tier up.
   orchAttempts: 3,
+  // Folders besides the current one an orchestration may plan work in and send workers to, such as
+  // ['~/orfy', '~/Aksylo']. A worker changes files only in its own task's project.
+  orchProjects: [],
   // Voice notes from the phone (src/transcribe.mjs): what turns speech into text — 'auto' (whisper.cpp on
   // this machine if it is installed, else Groq, else OpenAI, with the keys already set), 'whisper-cpp',
   // 'groq', 'openai' or 'off'. voiceLanguage: a language code such as 'id' or 'en', several ('id,en') to let
@@ -122,6 +125,7 @@ export const SETTINGS = {
   compactAt: { parse: int(0), help: 'summarise the conversation at this many tokens (0: only when the window is full)' },
   cacheTtl: { parse: (v) => (['5m', '1h'].includes(v) ? v : undefined), help: 'how long Anthropic keeps the conversation cached: 5m or 1h' },
   orchTiers: { parse: (v) => parseTiers(v), help: 'models for orchestrator tasks: easy=haiku,normal=sonnet,hard=opus ("default" to clear)' },
+  orchProjects: { parse: (v) => parseProjects(v), help: 'other project folders /orch may send workers to, comma separated ("none" to clear)' },
   orchAttempts: { parse: (v) => (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 6 ? Number(v) : undefined), help: 'tries per orchestrator task before it fails (1 to 6)' },
   swarmBudget: { parse: (v) => budgetSetting(v), help: 'most the helpers may spend per message: tokens (500k, 2m) or dollars ($2); "off" for no limit' },
   voiceEngine: { parse: (v) => (['auto', 'whisper-cpp', 'groq', 'openai', 'off'].includes(v.toLowerCase()) ? v.toLowerCase() : undefined), help: 'what turns phone voice notes into text: auto, whisper-cpp, groq, openai or off' },

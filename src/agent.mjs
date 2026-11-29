@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describeExternal } from './external-tools.mjs';
 import { SubdirectoryHints } from './context-files.mjs';
 import { decide, fallbackChain, reasonText } from './failover.mjs';
-import { LOOKING, ORCH_LOOKING, PLAN_NOTE, TALK_NOTE, TALK_PLAN_NOTE } from './permissions.mjs';
+import { LOOKING, ORCH_LOOKING, PLAN_NOTE, TALK_NOTE, TALK_PLAN_NOTE, outsideProject, within } from './permissions.mjs';
 import { orchReport, runOrchestration } from './orchestrator.mjs';
 import { findSecrets, keyHint, redactSecrets, secretKind } from './secrets.mjs';
 import { buildSystemPrompt } from './prompt.mjs';
@@ -881,21 +881,37 @@ export class Agent {
 
   /**
    * One worker of an orchestration (src/orchestrator.mjs): a helper on `model` ("model",
-   * "provider:model", or '' for where helpers run) working in `cwd`, shown in the crew as `name`.
-   * It cannot start helpers, ask the user or take tasks from the board: the orchestrator hands
-   * it its task. Approval questions are put one at a time and say whose they are.
+   * "provider:model", or '' for where helpers run) working in the project `cwd`, shown in the crew as
+   * `name`. Its instructions and memory are that project's. It cannot start helpers, ask the user or
+   * take tasks from the board: the orchestrator hands it its task. Approval questions are put one at
+   * a time and say whose they are, and a change to a file outside its project is refused unasked.
    * @returns {Promise<{ status: string, report: string, spent: object, model: string }>}
    */
   async runWorker({ prompt, label, model = '', name = 'worker', cwd = this.cwd }) {
     const { ui } = this;
     const on = await this.#helperTarget(model || String(this.config.subagentModel ?? '').trim(), { what: `The orchestrator's model "${model}"` });
     const quiet = new Proxy({}, { get: (_, key) => (key === 'answerStream' ? () => ({ push() {}, flush() {} }) : key === 'c' ? ui.c : key === 'error' || key === 'warn' ? (text) => ui.toolLine(ui.c.dim(`${name}: ${String(text).trim()}`)) : () => {}) });
+    // What a call would change, if it names a file: reads and fetches change nothing.
+    const outside = (tool, args) => {
+      if (tool.risk === 'read' || tool.risk === 'net') return false;
+      let file = null;
+      try {
+        file = tool.targetPath?.(args ?? {}, cwd) ?? null;
+      } catch {}
+      return Boolean(file) && !within(cwd, file);
+    };
     const permissions = {
       mayLearn: () => false,
       check: (tool, args, opts) => {
+        if (outside(tool, args)) return Promise.resolve({ ok: false, reason: outsideProject(cwd) });
         if (tool.risk === 'read') return this.permissions.check(tool, args, { cwd, ...opts });
         const asked = (this.orchAsks ?? Promise.resolve()).then(() => {
-          ui.toolLine(`${ui.c.dim(`${name}:`)} ${tool.verbs?.[0] ?? tool.name} ${String(tool.summary?.(args) ?? '').slice(0, 120)}`);
+          let about = tool.summary?.(args) ?? args?.command ?? '';
+          try {
+            // A tool the provider runs itself (Claude Code's Write, Edit) has no summary: name its file.
+            about ||= tool.targetPath?.(args ?? {}, cwd) ?? '';
+          } catch {}
+          ui.toolLine(`${ui.c.dim(`${name}:`)} ${tool.verbs?.[0] ?? tool.name} ${String(about).slice(0, 120)}`);
           return this.permissions.check(tool, args, { cwd, ...opts });
         });
         this.orchAsks = asked.catch(() => {});

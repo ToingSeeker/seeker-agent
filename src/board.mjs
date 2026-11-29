@@ -86,6 +86,8 @@ export class Board {
       // An orchestrator's task (src/orchestrator.mjs) also says how hard it is and what checks it.
       if (item?.tier) task.tier = String(item.tier);
       if (item?.check) task.check = text(item.check, 400);
+      if (item?.project) task.project = String(item.project);
+      if (item?.cwd) task.cwd = String(item.cwd);
       fresh.push(task);
     }
     this.tasks.push(...fresh);
@@ -189,7 +191,7 @@ export class Board {
     const head = `${this.tasks.length} task(s): ${Object.entries(c).filter(([, n]) => n).map(([s, n]) => `${n} ${s}`).join(', ')}`;
     const rows = this.tasks.map((t) => {
       const status = this.statusOf(t);
-      const parts = [`${BOARD_MARK[status]} ${t.id}${t.tier ? ` [${t.model ?? t.tier}]` : ''} ${t.title}`];
+      const parts = [`${BOARD_MARK[status]} ${t.id}${t.tier ? ` [${t.model ?? t.tier}]` : ''} ${t.project ? `${t.project}: ` : ''}${t.title}`];
       if (t.deps.length) parts.push(`(after ${t.deps.join(', ')})`);
       if (t.owner) parts.push(`— ${t.owner}`);
       let row = parts.join(' ');
