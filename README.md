@@ -373,6 +373,9 @@ Change these with `/config <name> <value>`:
 - `cacheTtl` (`1h`) — how long Anthropic keeps the conversation cached between requests: `5m` or `1h`, the
   two it offers. An hour costs more to write and survives a pause — reading an answer, an approval that
   waits for you. `5m` is cheaper if you never stop for longer than that.
+- `orchTiers` (empty) — the models of `/orch`'s tiers, such as `easy=haiku,normal=sonnet,hard=opus`. Each one
+  is a model or `provider:model`. A tier left out uses Haiku, Sonnet or Opus on Claude Code and Anthropic.
+  On other providers it runs where helpers run. `orchAttempts` (`3`) — how many tries a task gets before it fails.
 - `swarmBudget` (empty) — the most the helpers (`task`: helpers, workers, a reviewer, as in `/swarm`) may
   spend while SEEKER answers one message: tokens (`500k`, `2m`) or dollars (`$2`). When they pass it, the
   running helpers are stopped, no new ones start, and SEEKER answers with what was done; tasks a stopped
@@ -522,6 +525,15 @@ are not restored. Switch it off with `--no-checkpoints` or `/config checkpoints 
   checks the result against the goal, and SEEKER verifies what matters and reports what was done, what
   failed, what the reviewer found and what nobody checked. `/swarm off` cancels before it starts. Worktree
   branches are left for you to merge. On the phone, `/swarm`, `/swarm go` and `/board` are in the app's `/` menu.
+- **`/orch <goal>`: the orchestrator.** Like `/swarm`, but code runs the plan, not the model. SEEKER turns
+  plan mode on and proposes tasks, each with a **tier** (`easy`, `normal`, `hard`) that picks the worker's
+  model, and a **check**: a command that exits 0 only when the task is done right. Before anything runs,
+  `/orch go` (or `/plan go`) lists every task and its check. Each task then goes to a worker on the model of its
+  tier, and the check runs after it, with the usual approval for commands. When a check fails, the next try is
+  told the error. After two failed tries, the task moves one tier up. After `orchAttempts` tries it fails, and
+  the tasks waiting for it never start. The lead reports in a turn where it may only look, so the orchestrator
+  itself never changes a file. With Claude Code or Anthropic, the tiers default to Haiku, Sonnet and Opus.
+  Set your own with `orchTiers`. `/orch off` cancels before it starts.
 - **Watching the helpers.** While helpers work, a panel above the input box lists each one: what it is on
   (a worker's task on the board), what it has spent and for how long, and how it ended. On the phone the
   same list is a card in the session's timeline, with a **Stop** button per running helper: it stops that
