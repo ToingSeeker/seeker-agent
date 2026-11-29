@@ -751,6 +751,14 @@ Matikan dengan `--no-checkpoints` atau `/config checkpoints off`.
   pada file di luar folder itu langsung ditolak tanpa ditanya, bahkan dengan full access, termasuk lewat link
   yang mengarah keluar. Perintah shell tidak dikunci dengan cara ini; nyalakan `sandbox` untuk itu. Rencana yang
   menyebut project di luar daftar dikembalikan ke lead.
+  **Di HP:** sesi menampilkan orchestrator sebagai kartu. Saat direncanakan, kartu itu berisi tugas dari rencana
+  yang diusulkan, dikelompokkan per project, lengkap dengan tier dan check-nya, serta tombol **Approve & run** dan
+  **Cancel**. Saat berjalan, kartu menampilkan progres, biaya dibanding `swarmBudget`, dan setiap tugas dengan
+  modelnya serta hasil check-nya. Worker yang sedang jalan punya tombol **Stop**. Ketuk sebuah tugas untuk melihat
+  setiap percobaan dan output check-nya. Setelah selesai, tugas yang gagal punya tombol **Retry**, dan **Answer**
+  untuk mengulanginya dengan catatanmu (`/orch retry <tugas> [catatan]`). Tugas yang sudah selesai tetap selesai,
+  dan tugas yang menunggunya ikut jalan. Push dikirim saat sebuah tugas gagal total dan saat semua tugas sebuah
+  project selesai. `/orch` dan `/orch go` ada di menu `/` aplikasinya.
 - **Memantau para pembantu.** Selama pembantu bekerja, panel di atas kotak input menampilkan masing-masing:
   apa yang sedang dikerjakannya (tugas worker di papan), berapa yang sudah dipakai dan sudah berapa lama, dan
   bagaimana akhirnya. Di HP daftar yang sama muncul sebagai kartu di timeline sesi, dengan tombol **Stop**

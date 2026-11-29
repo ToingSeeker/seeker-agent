@@ -541,6 +541,14 @@ are not restored. Switch it off with `--no-checkpoints` or `/config checkpoints 
   folder is refused without asking, even with full access, and so is one through a link that leads out.
   Shell commands are not confined this way; turn on `sandbox` for that. A plan that names a project not on the
   list is sent back to the lead.
+  **On the phone:** the session shows the orchestrator as a card. While it is planned, the card lists the tasks
+  of the proposed plan by project, with their tier and check, and has **Approve & run** and **Cancel**. While
+  it runs, the card shows progress, cost against `swarmBudget`, and every task with its model and whether its
+  check passed. A running worker has a **Stop** button. Tap a task to see each attempt and its check output.
+  When the run is over, a failed task has **Retry**, and **Answer**, which retries it with your note
+  (`/orch retry <task> [note]`). Tasks that are done stay done, and the ones that waited for it follow. A push
+  tells you when a task fails for good and when a project's tasks are all done. `/orch` and `/orch go` are in
+  the app's `/` menu.
 - **Watching the helpers.** While helpers work, a panel above the input box lists each one: what it is on
   (a worker's task on the board), what it has spent and for how long, and how it ended. On the phone the
   same list is a card in the session's timeline, with a **Stop** button per running helper: it stops that

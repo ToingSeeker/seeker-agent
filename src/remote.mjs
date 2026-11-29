@@ -21,7 +21,7 @@ import { redactSecrets } from './secrets.mjs';
 import { TOOL_BY_NAME } from './tools.mjs';
 import { ANSI } from './text.mjs';
 import { CHUNK_BYTES, FILE_ID, INBOX, MAX_TRANSFER_BYTES, announcedFiles, cardFacts, filesNamed, listedFiles, receiveFile, savePicture, sendFile } from './transfer.mjs';
-import { crewMeta } from './crew.mjs';
+import { crewMeta, orchMeta } from './crew.mjs';
 import { MAX_VOICE_BYTES, transcribe } from './transcribe.mjs';
 import { AZURE_VOICES, MAX_SPEECH_CHARS, azureSpeech, isAzureVoice, parseRegion, synthesize } from './speech.mjs';
 import { contextSize, gitInfo, tildify } from './ui.mjs';
@@ -378,6 +378,7 @@ export class Workspace {
     this.session = built.session;
     this.agent.hooks.askUser = (request) => this.#question(request);
     this.agent.onCrew = () => this.crewChanged();
+    this.agent.onOrch = (event) => this.orchEvent(event);
     this.git = gitInfo(this.cwd);
   }
 
@@ -414,6 +415,8 @@ export class Workspace {
       progress: todos.length ? { done, total: todos.length, current } : null,
       // The helpers at work for this message, each with a stop of its own (src/crew.mjs).
       crew: crewMeta(agent),
+      // An orchestration planned, running or finished (/orch): the phone's dashboard card.
+      orch: orchMeta(agent),
       ...(this.terminal ? { terminal: true } : {}),
       // Chose its own model on the phone, instead of following the default.
       ...(this.ownModel ? { ownModel: true } : {}),
@@ -643,6 +646,21 @@ export class Workspace {
       this.touch();
     }, 500);
     this.crewTimer.unref?.();
+  }
+
+  /**
+   * Something in an orchestration the user should hear of even with the app closed: a task that failed for
+   * good (it waits for their decision), and a project whose tasks are all done.
+   */
+  orchEvent(event) {
+    const url = `/#v=session:${this.id}`;
+    if (event.kind === 'failed') {
+      const t = event.task;
+      const last = t.attempts?.at(-1);
+      this.daemon.notify({ title: `${this.name}: ${t.project ? `${t.project} ` : ''}${t.id} needs you`, body: brief(`${t.title} failed after ${t.attempts?.length ?? 0} attempt(s)${last ? ` (last on ${last.model})` : ''}. Retry it or decide from the dashboard.`), url, tag: `orch-${this.id}-${t.id}` }, 'error');
+    } else if (event.kind === 'project-done') {
+      this.daemon.notify({ title: `${this.name}: ${event.project || 'project'} done ✓`, body: brief(`All ${event.done} task(s) passed for ${event.project || 'this project'}.`), url, tag: `orch-${this.id}-${event.project}` }, 'done');
+    }
   }
 
   /** Stops one of the helpers at work, leaving the rest. False when it has already finished. */

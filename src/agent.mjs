@@ -965,14 +965,18 @@ export class Agent {
   /** An approved orchestration, carried out before the lead's report turn (see runTurn). */
   async #orchestrate(signal) {
     const { ui } = this;
-    const { goal, plan } = this.orch;
-    this.orch = { goal, plan, state: 'running' };
-    if (!this.board.empty) {
-      try {
-        this.board.clear();
-      } catch {}
+    const { goal, plan, resume } = this.orch;
+    this.orch = { goal, plan, state: 'running', startedAt: Date.now(), endedAt: null };
+    this.orchChanged();
+    // A retry (/orch retry) goes on with the board as it was: done tasks stay done.
+    if (!resume) {
+      if (!this.board.empty) {
+        try {
+          this.board.clear();
+        } catch {}
+      }
+      this.board.add(plan.tasks, 'orchestrator');
     }
-    this.board.add(plan.tasks, 'orchestrator');
     ui.toolStart('Orchestrating', 'Orchestrated', goal);
     ui.toolOpen();
     try {
@@ -983,7 +987,8 @@ export class Agent {
     const c = this.board.counts();
     ui.toolStart('Orchestrating', 'Orchestrated', goal);
     ui.toolDone(`${c.done}/${this.board.tasks.length} done${c.failed ? `, ${c.failed} failed` : ''}${c.blocked ? `, ${c.blocked} blocked` : ''}`, this.board.render({ results: false }), 20);
-    this.orch = { goal, plan, state: 'done' };
+    // What the workers spent is kept with it: the next message starts the helpers' count again.
+    this.orch = { ...this.orch, state: 'done', endedAt: Date.now(), spent: { ...this.helperSpent } };
     this.orchChanged();
     return orchReport(goal, this.board, { budgetStop: this.budgetStop, interrupted: signal.aborted });
   }
