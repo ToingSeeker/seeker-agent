@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { Agent } from '../src/agent.mjs';
 import { runCommand, runPhoneCommand } from '../src/commands.mjs';
 import { DEFAULTS, SETTINGS } from '../src/config.mjs';
-import { orchPlanPrompt, parsePlan, parseTiers, tierAt, tierModels } from '../src/orchestrator.mjs';
+import { parsePlan, parseTiers, tierAt, tierModels } from '../src/orchestrator.mjs';
 import { ORCH_LOOKING, Permissions } from '../src/permissions.mjs';
 import { createProvider } from '../src/providers.mjs';
 
@@ -58,7 +58,8 @@ test('/orch plans in plan mode; /orch go runs only a plan that parses; /orch off
   assert.match(said.at(-1), /No orchestration plan to approve/);
 
   const planned = await runCommand('/orch fix the login rate limit', ctx);
-  assert.deepEqual(planned, { prompt: orchPlanPrompt('fix the login rate limit'), label: '/orch fix the login rate limit' });
+  assert.equal(planned.label, '/orch fix the login rate limit');
+  assert.match(planned.prompt, /^You are the orchestrator for this goal: fix the login rate limit\n\nYou plan and judge/, 'one project: none are listed');
   assert.equal(permissions.planning, true);
   assert.deepEqual(agent.orch, { goal: 'fix the login rate limit', state: 'planning' });
 
@@ -87,7 +88,7 @@ test('/orch plans in plan mode; /orch go runs only a plan that parses; /orch off
   await runCommand('/swarm something else', ctx);
   assert.equal(agent.orch, null, 'a swarm replaces an orchestration being planned');
 
-  assert.equal((await runPhoneCommand('/orch tidy the docs', ctx)).prompt, orchPlanPrompt('tidy the docs'), 'the phone can start one');
+  assert.match((await runPhoneCommand('/orch tidy the docs', ctx)).prompt, /^You are the orchestrator for this goal: tidy the docs/, 'the phone can start one');
 });
 
 /** A model server that answers each chat from a script and records which model was asked. */
@@ -182,4 +183,76 @@ test('a check the user does not allow is not run, and the task fails saying so',
   assert.equal(fs.existsSync(path.join(cwd, 'ran.txt')), false);
   assert.equal(agent.board.tasks[0].status, 'failed');
   assert.match(agent.board.tasks[0].result, /was not run/);
+});
+
+test('projects: the current folder first, then orchProjects that exist; a task is bound to one by name or path', async () => {
+  const { bindProjects, orchProjects } = await import('../src/orchestrator.mjs');
+  const root = fs.realpathSync(tmp());
+  for (const dir of ['here', 'api', 'web', 'other/api']) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  const cwd = path.join(root, 'here');
+  const projects = orchProjects({ orchProjects: '../api, ../web, ../missing, ../api, ../other/api' }, cwd);
+  assert.deepEqual(projects.map((p) => p.name), ['here', 'api', 'web', path.relative(os.homedir(), path.join(root, 'other/api'))]);
+  assert.deepEqual(SETTINGS.orchProjects.parse('~/a, ~/b'), ['~/a', '~/b']);
+  assert.deepEqual(SETTINGS.orchProjects.parse('none'), []);
+
+  const plan = bindProjects(parsePlan(planBlock({ tasks: [{ id: 't1', title: 'a' }, { id: 't2', title: 'b', project: 'web' }, { id: 't3', title: 'c', project: path.join(root, 'api') }] })), projects);
+  assert.deepEqual(plan.tasks.map((t) => [t.project, t.cwd]), [['here', cwd], ['web', path.join(root, 'web')], ['api', path.join(root, 'api')]]);
+  assert.throws(() => bindProjects(parsePlan(planBlock({ tasks: [{ title: 'x', project: 'secret' }] })), projects), /"secret" is not one SEEKER may work in\. The projects are: here, api, web/);
+});
+
+test('/orch names the projects to the lead, and /orch go sends back a plan that names another', async () => {
+  const root = fs.realpathSync(tmp());
+  fs.mkdirSync(path.join(root, 'here'));
+  fs.mkdirSync(path.join(root, 'api'));
+  const { said, agent, ctx } = commandContext();
+  agent.cwd = path.join(root, 'here');
+  ctx.config.orchProjects = ['../api'];
+  const planned = await runCommand('/orch rename the field everywhere', ctx);
+  assert.match(planned.prompt, /- here: .*\n- api: /);
+  assert.match(said.at(-1), /Projects it may work in: here, api/);
+  agent.messages.push({ role: 'assistant', content: planBlock({ tasks: [{ title: 'x', project: 'payments' }] }) });
+  const back = await runCommand('/orch go', ctx);
+  assert.match(back.prompt, /"payments" is not one SEEKER may work in/);
+  assert.equal(agent.orch.state, 'planning');
+  agent.messages.push({ role: 'assistant', content: planBlock({ tasks: [{ id: 't1', title: 'x', project: 'api' }] }) });
+  await runCommand('/orch go', ctx);
+  assert.deepEqual([agent.orch.plan.tasks[0].project, agent.orch.plan.tasks[0].cwd], ['api', path.join(root, 'api')]);
+});
+
+test('a worker in another project gets its instructions, runs its check there, and cannot change a file outside it, even with full access', async () => {
+  const { bindProjects, orchProjects } = await import('../src/orchestrator.mjs');
+  const { outsideProject } = await import('../src/permissions.mjs');
+  const root = fs.realpathSync(tmp());
+  const home = path.join(root, 'home');
+  const api = path.join(root, 'api');
+  fs.mkdirSync(home);
+  fs.mkdirSync(api);
+  fs.writeFileSync(path.join(api, 'SEEKER.md'), '# api\nPROJECT-API-RULES: run the api tests.\n');
+  fs.symlinkSync(home, path.join(api, 'door')); // a link inside the project that leads out of it
+  const { server, chats, host } = await scriptedServer([
+    call('write_file', { path: path.join(home, 'escape.txt'), content: 'x\n' }), // outside: refused
+    call('write_file', { path: 'door/through.txt', content: 'x\n' }), // through the link: refused
+    call('bash', { command: 'echo hi > ok.txt' }), // runs in the api folder
+    say('Wrote ok.txt.'),
+    say('Report.'),
+  ]);
+  const { agent, permissions } = orchAgent(host, home, { orchProjects: [api] });
+  permissions.mode = 'full';
+  const plan = bindProjects(parsePlan(planBlock({ tasks: [{ id: 't1', title: 'make ok.txt', project: 'api', tier: 'easy', check: 'test -f ok.txt' }] })), orchProjects(agent.config, home));
+  agent.orch = { goal: 'g', state: 'approved', plan };
+  try {
+    await agent.runTurn('Run the approved orchestration for: g');
+  } finally {
+    server.close();
+  }
+  const worker = chats[0];
+  assert.ok(worker.messages.some((m) => m.role === 'system' && /PROJECT-API-RULES/.test(m.content) && m.content.includes(`Working directory: ${api}`)), "the worker has the api project's instructions");
+  assert.ok(!chats.at(-1).messages.some((m) => m.role === 'system' && /PROJECT-API-RULES/.test(m.content)), 'the lead keeps its own');
+  assert.equal(chats[1].messages.at(-1).content, outsideProject(api));
+  assert.equal(chats[2].messages.at(-1).content, outsideProject(api));
+  assert.equal(fs.existsSync(path.join(home, 'escape.txt')), false);
+  assert.equal(fs.existsSync(path.join(home, 'through.txt')), false);
+  assert.equal(fs.readFileSync(path.join(api, 'ok.txt'), 'utf8'), 'hi\n');
+  assert.equal(agent.board.tasks[0].status, 'done', 'the check ran in the api folder');
+  assert.match(chats.at(-1).messages.at(-1).content, /### t1 \[api\] make ok.txt — done/);
 });

@@ -204,7 +204,8 @@ terbaru dan permintaanmu disimpan kata demi kata. Ubah pengaturan ini dengan `/c
 - `orchTiers` (kosong) — model untuk tiap tier `/orch`, misalnya `easy=haiku,normal=sonnet,hard=opus`. Isinya
   model atau `provider:model`. Tier yang tidak diisi memakai Haiku, Sonnet atau Opus di Claude Code dan Anthropic.
   Di provider lain, tier itu jalan di tempat pembantu jalan. `orchAttempts` (`3`) — berapa kali sebuah tugas
-  dicoba sebelum dinyatakan gagal.
+  dicoba sebelum dinyatakan gagal. `orchProjects` (kosong) — folder project lain tempat `/orch` boleh mengirim
+  worker, dipisah koma.
 - `swarmBudget` (kosong) — batas belanja para pembantu (`task`: pembantu, worker, reviewer, seperti di `/swarm`)
   selama SEEKER menjawab satu pesan: token (`500k`, `2m`) atau dolar (`$2`). Begitu terlewati, pembantu yang
   sedang jalan dihentikan, tidak ada yang baru dimulai, dan SEEKER menjawab dengan apa yang sudah selesai;
@@ -744,6 +745,12 @@ Matikan dengan `--no-checkpoints` atau `/config checkpoints off`.
   dalam giliran yang hanya boleh melihat, jadi orchestrator sendiri tidak pernah mengubah file. Dengan Claude Code
   atau Anthropic, tier-nya otomatis memakai Haiku, Sonnet dan Opus. Atur sendiri lewat `orchTiers`. `/orch off`
   membatalkan sebelum mulai.
+  **Lintas project:** daftarkan folder lain di `orchProjects` (`/config orchProjects ~/api, ~/web`). Lead diberi
+  tahu daftar itu, dan tiap tugas menyebut project-nya. Worker sebuah tugas jalan di folder project itu dengan
+  instruksi dan memory project tersebut, dan check-nya juga dijalankan di sana. Perubahan yang mau dibuat worker
+  pada file di luar folder itu langsung ditolak tanpa ditanya, bahkan dengan full access, termasuk lewat link
+  yang mengarah keluar. Perintah shell tidak dikunci dengan cara ini; nyalakan `sandbox` untuk itu. Rencana yang
+  menyebut project di luar daftar dikembalikan ke lead.
 - **Memantau para pembantu.** Selama pembantu bekerja, panel di atas kotak input menampilkan masing-masing:
   apa yang sedang dikerjakannya (tugas worker di papan), berapa yang sudah dipakai dan sudah berapa lama, dan
   bagaimana akhirnya. Di HP daftar yang sama muncul sebagai kartu di timeline sesi, dengan tombol **Stop**

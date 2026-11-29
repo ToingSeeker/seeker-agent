@@ -571,7 +571,7 @@ export async function runCommand(input, ctx) {
     case 'orch':
     case 'orchestrate': {
       const word = (rest[0] ?? '').toLowerCase();
-      const { ORCH_HELP, orchPlanPrompt } = await import('./orchestrator.mjs');
+      const { ORCH_HELP, orchPlanPrompt, orchProjects } = await import('./orchestrator.mjs');
       if (!arg) return ui.notice(agent.orch?.state === 'planning' ? `  Planning an orchestration for: ${agent.orch.goal}\n${ORCH_HELP}` : ORCH_HELP);
       if (rest.length === 1 && ['go', 'run', 'approve', 'yes'].includes(word)) {
         if (agent.orch?.state !== 'planning' || !permissions.planning) return ui.notice('  No orchestration plan to approve. /orch <goal> makes one.');
@@ -589,7 +589,9 @@ export async function runCommand(input, ctx) {
       permissions.planning = true;
       ui.screen?.render();
       ui.notice('  Orchestrator: SEEKER plans the tasks, each with a tier and a check, and changes nothing. /orch go runs it, /orch off cancels.');
-      return { prompt: orchPlanPrompt(arg), label: `/orch ${arg}` };
+      const projects = orchProjects(config, agent.cwd ?? process.cwd());
+      if (projects.length > 1) ui.notice(`  Projects it may work in: ${projects.map((p) => p.name).join(', ')} (orchProjects).`);
+      return { prompt: orchPlanPrompt(arg, projects), label: `/orch ${arg}` };
     }
 
     case 'yolo':
@@ -969,13 +971,13 @@ async function runSwarm({ agent, ui }) {
  * The approved orchestration plan, set going. The plan is read from the lead's last answer; one that
  * does not parse is sent back to be written again, and plan mode stays on.
  */
-async function runOrch({ agent, ui, permissions }) {
-  const { describePlan, parsePlan } = await import('./orchestrator.mjs');
+async function runOrch({ agent, ui, permissions, config }) {
+  const { bindProjects, describePlan, orchProjects, parsePlan } = await import('./orchestrator.mjs');
   const { goal } = agent.orch;
   const answer = [...agent.messages].reverse().find((m) => m.role === 'assistant' && m.content?.trim())?.content ?? '';
   let plan;
   try {
-    plan = parsePlan(answer);
+    plan = bindProjects(parsePlan(answer), orchProjects(config, agent.cwd ?? process.cwd()));
   } catch (err) {
     ui.warn(`  ⚠ The plan cannot be run: ${err.message} SEEKER asks for it again; nothing was changed.`);
     return { prompt: `The plan cannot be run: ${err.message} Write the whole plan again, ending with the \`\`\`json block in the shape you were given. Change nothing.`, label: '/orch go' };

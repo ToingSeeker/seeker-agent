@@ -376,6 +376,7 @@ Change these with `/config <name> <value>`:
 - `orchTiers` (empty) — the models of `/orch`'s tiers, such as `easy=haiku,normal=sonnet,hard=opus`. Each one
   is a model or `provider:model`. A tier left out uses Haiku, Sonnet or Opus on Claude Code and Anthropic.
   On other providers it runs where helpers run. `orchAttempts` (`3`) — how many tries a task gets before it fails.
+  `orchProjects` (empty) — other project folders `/orch` may send workers to, comma separated.
 - `swarmBudget` (empty) — the most the helpers (`task`: helpers, workers, a reviewer, as in `/swarm`) may
   spend while SEEKER answers one message: tokens (`500k`, `2m`) or dollars (`$2`). When they pass it, the
   running helpers are stopped, no new ones start, and SEEKER answers with what was done; tasks a stopped
@@ -534,6 +535,12 @@ are not restored. Switch it off with `--no-checkpoints` or `/config checkpoints 
   the tasks waiting for it never start. The lead reports in a turn where it may only look, so the orchestrator
   itself never changes a file. With Claude Code or Anthropic, the tiers default to Haiku, Sonnet and Opus.
   Set your own with `orchTiers`. `/orch off` cancels before it starts.
+  **Across projects:** list other folders in `orchProjects` (`/config orchProjects ~/api, ~/web`). The lead is
+  told about them, and each task names its project. A task's worker runs in that folder with that project's
+  instructions and memory, and its check runs there too. A change the worker would make to a file outside that
+  folder is refused without asking, even with full access, and so is one through a link that leads out.
+  Shell commands are not confined this way; turn on `sandbox` for that. A plan that names a project not on the
+  list is sent back to the lead.
 - **Watching the helpers.** While helpers work, a panel above the input box lists each one: what it is on
   (a worker's task on the board), what it has spent and for how long, and how it ended. On the phone the
   same list is a card in the session's timeline, with a **Stop** button per running helper: it stops that

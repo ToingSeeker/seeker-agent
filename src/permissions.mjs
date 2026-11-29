@@ -153,6 +153,17 @@ function realPath(file) {
   }
 }
 
+/** Whether `file` is the folder `dir` or lies inside it, links followed: an orchestrator worker's project. */
+export function within(dir, file) {
+  const [real, root] = [realPath(file), realPath(dir)];
+  if (!real || !root) return false;
+  const rel = path.relative(root, real);
+  return !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/** Given to an orchestrator worker that tries to change something outside the project it was given. */
+export const outsideProject = (root) => `Refused: you are an orchestrator's worker for the project in ${root}, and this would change something outside it. Work only in that folder; if the task needs a change elsewhere, say so in your report.`;
+
 /** Whether `file` lands inside the folder `dir`, links followed (a link in it must not lead out). */
 function landsIn(dir, file) {
   const [real, root] = [realPath(file), realPath(dir)];

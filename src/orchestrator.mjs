@@ -12,7 +12,15 @@
 //                that goes one tier up. After orchAttempts tries the task fails and what waits for it is blocked.
 //   4. Report.   The lead is given the results and reports in a turn that may only look (ORCH_LOOKING): the
 //                orchestrator never changes a file itself.
-// Imports nothing of SEEKER's own: config.mjs reads its settings with parseTiers.
+//
+// Across projects: a task may name a project, one of the current folder and the folders in
+// orchProjects. Its worker works there, with that project's instructions and memory, its check runs
+// there, and a change it would make to a file outside that folder is refused (Agent.runWorker).
+//
+// Imports nothing of SEEKER's own: config.mjs reads its settings with parseTiers and parseProjects.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 export const TIERS = ['easy', 'normal', 'hard'];
 export const ORCH_ATTEMPTS = 3;
@@ -39,6 +47,69 @@ export function parseTiers(value) {
   return TIERS.filter((t) => set[t]).map((t) => `${t}=${set[t]}`).join(',');
 }
 
+const expandHome = (p) => (p === '~' || p.startsWith('~/') ? path.join(os.homedir(), p.slice(1)) : p);
+
+/** The orchProjects setting as typed: folders, comma separated ("none" to clear). */
+export function parseProjects(value) {
+  if (Array.isArray(value)) return value.map(String).filter(Boolean);
+  const text = String(value ?? '').trim();
+  if (['', 'none', 'off', '-'].includes(text.toLowerCase())) return [];
+  return [...new Set(text.split(',').map((p) => p.trim()).filter(Boolean))];
+}
+
+/**
+ * The projects an orchestration may work in, by name: the current folder first, then every folder in
+ * orchProjects that exists. A name is the folder's own; two with the same name are told apart by their
+ * path under the home folder.
+ * @returns {{ name: string, path: string }[]}
+ */
+export function orchProjects(config, cwd) {
+  const found = [];
+  const seen = new Set();
+  for (const raw of [cwd, ...parseProjects(config?.orchProjects)]) {
+    let dir;
+    try {
+      dir = fs.realpathSync(path.resolve(cwd, expandHome(raw)));
+      if (!fs.statSync(dir).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    const base = path.basename(dir);
+    const name = found.some((p) => p.name === base) ? path.relative(os.homedir(), dir) || base : base;
+    found.push({ name, path: dir });
+  }
+  return found;
+}
+
+/**
+ * Gives every task of a plan its project's folder (`cwd`), the current folder when it names none.
+ * Throws when a task names a project SEEKER may not work in.
+ */
+export function bindProjects(plan, projects) {
+  for (const task of plan.tasks) {
+    const asked = task.project;
+    let project = projects[0];
+    if (asked) {
+      const full = path.resolve(expandHome(asked));
+      project = projects.find((p) => p.name === asked || p.path === full || p.path === safeReal(full));
+      if (!project) throw new Error(`Task ${task.id}: the project "${asked}" is not one SEEKER may work in. The projects are: ${projects.map((p) => p.name).join(', ')}. Others are added with the orchProjects setting.`);
+    }
+    task.project = project.name;
+    task.cwd = project.path;
+  }
+  return plan;
+}
+
+function safeReal(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
 /** The model for each tier: "model", "provider:model", or '' for where helpers run. */
 export function tierModels(config, providerId) {
   const set = Object.fromEntries(String(parseTiers(config?.orchTiers) ?? '').split(',').filter(Boolean).map((p) => p.split('=')));
@@ -53,19 +124,23 @@ export function tierAt(tier, attempt) {
 }
 
 /** What the lead is asked first: look, and propose the plan, for the user and as JSON for the code that runs it. */
-export function orchPlanPrompt(goal) {
-  return `You are the orchestrator for this goal: ${goal}
+export function orchPlanPrompt(goal, projects = []) {
+  const where =
+    projects.length > 1
+      ? `\n\nThe work may span these projects. Give each task a "project": one of these names (leave it out for the first, the current folder). Look into each with the read-only tools before planning; every project has its own instructions file and conventions, which its workers follow.\n${projects.map((p) => `- ${p.name}: ${p.path}`).join('\n')}`
+      : '';
+  return `You are the orchestrator for this goal: ${goal}${where}
 
 You plan and judge; workers do the work, and you never change a file yourself. Look at what you need first, with the read-only tools. Then answer with the plan for the user, and stop:
 - The tasks in order. Each is a piece one worker can finish and check. A worker knows nothing of this conversation, so its "detail" names the files, the approach and what not to touch.
 - A tier for each task, which picks the worker's model: "easy" (small, mechanical), "normal" (ordinary work), "hard" (subtle or risky). A task whose check keeps failing is moved up a tier by itself.
 - A "check" for each task where one exists: a shell command that exits 0 only when the task is done right (a test file, a build, a grep). It runs after the worker is done, in the project folder; the task counts as done only if it passes. Leave it out only when nothing can be checked by a command.
 - "depends_on": the ids of earlier tasks that must be done first.
-- How many workers run side by side ("workers", 1 to 3 usually): no more than the tasks that can run at the same time. Workers share the folder, so tasks that change the same files must wait for each other.
+- How many workers run side by side ("workers", 1 to 3 usually): no more than the tasks that can run at the same time. Workers in one project share its folder, so tasks that change the same files must wait for each other. A worker can change files only in its task's project.
 
 End your answer with the plan as one \`\`\`json block, exactly in this shape:
 \`\`\`json
-{"workers": 2, "tasks": [{"id": "t1", "title": "…", "detail": "…", "tier": "easy", "check": "npm test -- test/x.test.mjs", "depends_on": []}]}
+{"workers": 2, "tasks": [{"id": "t1", "title": "…", "detail": "…", "project": "${projects[0]?.name ?? 'name'}", "tier": "easy", "check": "npm test -- test/x.test.mjs", "depends_on": []}]}
 \`\`\`
 Do not start any work: the user approves the plan first.`;
 }
@@ -94,7 +169,7 @@ export function parsePlan(text) {
     if (check.length > MAX_CHECK) throw new Error(`Task ${id}: the check is longer than ${MAX_CHECK} characters.`);
     if (/[\r\n]/.test(check)) throw new Error(`Task ${id}: the check must be one line.`);
     const deps = t?.depends_on ?? [];
-    return { id, title: String(t?.title ?? '').trim(), detail: String(t?.detail ?? '').trim(), tier, check, depends_on: Array.isArray(deps) ? deps.map(String) : String(deps).split(',') };
+    return { id, title: String(t?.title ?? '').trim(), detail: String(t?.detail ?? '').trim(), project: String(t?.project ?? '').trim(), tier, check, depends_on: Array.isArray(deps) ? deps.map(String) : String(deps).split(',') };
   });
   const workers = Math.floor(Number(plan.workers ?? 1));
   return { workers: workers >= 1 ? workers : 1, tasks };
@@ -102,7 +177,8 @@ export function parsePlan(text) {
 
 /** The plan as the user sees it once approved: every task with its tier and the command that checks it. */
 export function describePlan(plan) {
-  return plan.tasks.map((t) => `  ${t.id} [${t.tier}] ${t.title}${t.depends_on.length ? ` (after ${t.depends_on.join(', ')})` : ''}\n      check: ${t.check || 'none'}`).join('\n');
+  const many = new Set(plan.tasks.map((t) => t.project)).size > 1;
+  return plan.tasks.map((t) => `  ${t.id} [${t.tier}] ${many ? `${t.project}: ` : ''}${t.title}${t.depends_on.length ? ` (after ${t.depends_on.join(', ')})` : ''}\n      check: ${t.check || 'none'}`).join('\n');
 }
 
 /** What a worker is told: its one task, and what went wrong the last time if it is a retry. */
@@ -125,7 +201,7 @@ function tail(text) {
  * (runCheck); `ui` gets a line for every step. Resolves when no task is left that could run, the user
  * stops it, or the helpers' budget runs out.
  */
-export async function runOrchestration({ agent, plan, signal, ui, cwd = agent.cwd }) {
+export async function runOrchestration({ agent, plan, signal, ui }) {
   const board = agent.board;
   const attempts = Math.max(1, Math.floor(Number(agent.config.orchAttempts)) || ORCH_ATTEMPTS);
   const models = tierModels(agent.config, agent.provider?.id);
@@ -133,6 +209,7 @@ export async function runOrchestration({ agent, plan, signal, ui, cwd = agent.cw
   const stopped = () => signal?.aborted || Boolean(agent.budgetStop);
 
   async function runTask(task, lane) {
+    const cwd = task.cwd ?? agent.cwd;
     task.attempts = [];
     let feedback = '';
     for (let n = 0; n < attempts; n++) {
@@ -193,7 +270,7 @@ export async function runOrchestration({ agent, plan, signal, ui, cwd = agent.cw
 export function orchReport(goal, board, { budgetStop = null, interrupted = false } = {}) {
   const rows = board.tasks.map((t) => {
     const tries = (t.attempts ?? []).map((a, i) => `attempt ${i + 1}: ${a.model} (${a.tier}) ${a.status}${a.check ? `, check ${a.check.ok ? 'passed' : 'failed'}` : ''}`).join('; ');
-    return `### ${t.id} ${t.title} — ${board.statusOf(t)}\n${tries ? `${tries}\n` : ''}${t.result || '(no result)'}`;
+    return `### ${t.id} ${t.project ? `[${t.project}] ` : ''}${t.title} — ${board.statusOf(t)}\n${tries ? `${tries}\n` : ''}${t.result || '(no result)'}`;
   });
   const why = budgetStop ? `\n\n${budgetStop}` : interrupted ? '\n\nThe user stopped the orchestration before it finished.' : '';
   return `The orchestration for "${goal}" has run. Results, task by task (a worker's report is its own word; "check passed" was run by SEEKER):\n\n${rows.join('\n\n')}${why}
