@@ -576,9 +576,9 @@ lain kartu menampilkan jenis filenya saja. Tombol bulat di kartu menyimpan file 
 cincinnya terisi sesuai byte yang sudah tiba (ketuk untuk membatalkan), lalu berubah jadi centang;
 ketuk centangnya untuk membagikan file. File yang sudah tidak ada di Mac menampilkan tanda peringatan.
 Ketuk bagian lain kartu untuk membuka pratinjau layar penuh berlatar hitam: gambar
-sebesar yang muat di layar (ketuk untuk cubit, ketuk dua kali dan geser; sekali ketuk kembali), PDF
-langsung di halaman, teks sebagai teks, video dengan pemutar bawaan HP (tidak pernah autoplay, berhenti
-saat pratinjau ditutup), serta zip atau file lain yang tidak bisa digambar HP sebagai ekstensinya dalam
+sebesar yang muat di layar (cubit, ketuk dua kali dan geser untuk zoom langsung di situ, bukan aplikasinya),
+PDF langsung di halaman, teks sebagai teks, video dengan pemutar bawaan HP (tidak pernah autoplay, berhenti
+saat pratinjau ditutup; bisa dicubit untuk zoom juga), serta zip atau file lain yang tidak bisa digambar HP sebagai ekstensinya dalam
 tile besar di tengah layar. Selama file masih diambil dari Mac, gambar kecil kartunya tampil buram di
 belakang, dengan cincin byte yang sudah tiba dan tombol **Cancel**. Bar di atas berisi Close, nama file,
 **⋯** dan **Share**; baris di bawah menyebut apakah file tersimpan di HP dan di folder mana ia berada di

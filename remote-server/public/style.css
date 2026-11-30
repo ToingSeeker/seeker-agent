@@ -4718,8 +4718,24 @@ pre {
   object-fit: contain;
   background: #000;
 }
+/* Pinch, double-tap and drag zoom the file itself (pinchZoom in app.js), never the page. */
+#sheet.full {
+  touch-action: pan-x pan-y;
+}
+.fpv-holder.pinch {
+  touch-action: none;
+}
+.fpv-holder.pinch > .fpv-media {
+  transform-origin: center;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 img.fpv-media {
   cursor: zoom-in;
+}
+.fpv-holder.zoomed > img.fpv-media {
+  cursor: grab;
 }
 .fpv-media.doc {
   height: 100%;
@@ -5030,41 +5046,6 @@ img.fpv-media {
   color: var(--sk-primary);
   font: 600 13.5px/1 var(--sans);
 }
-/* ── a picture made big: over everything, pinch and drag; the page behind does not move ── */
-.zoom {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  background: #000;
-  touch-action: none;
-  animation: fade var(--sk-motion-fast) ease-out;
-}
-.zoom img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  transform-origin: center;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-}
-.zoom-close {
-  position: absolute;
-  top: calc(12px + env(safe-area-inset-top));
-  right: 12px;
-  width: 44px;
-  height: 44px;
-  padding: 11px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
-}
-
 /* ── bottom sheet and toast ── */
 #sheet {
   position: fixed;
@@ -5928,8 +5909,7 @@ pre,
 .tool-btn,
 .topbar .back,
 .topbar .more,
-.fab,
-.zoom-close {
+.fab {
   border-radius: 50%;
 }
 .icon-btn,
@@ -6055,7 +6035,6 @@ pre,
 #nav,
 #sheet .panel,
 .fab,
-.zoom-close,
 #toast {
   border-color: var(--sk-glass-border);
   background: var(--sk-glass-float);
@@ -6198,7 +6177,6 @@ pre,
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   #nav,
   .fab,
-  .zoom-close,
   #toast {
     background: var(--sk-glass-solid);
   }
@@ -6212,7 +6190,6 @@ pre,
 @media (prefers-reduced-transparency: reduce) {
   #nav,
   .fab,
-  .zoom-close,
   #toast,
   #sheet .panel,
   .brand {
@@ -6221,7 +6198,6 @@ pre,
   }
   #nav,
   .fab,
-  .zoom-close,
   #toast {
     background: var(--sk-glass-solid);
   }
