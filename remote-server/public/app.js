@@ -16,7 +16,7 @@ import { codeRain, gatePlan, openGate } from './jackin.js';
 import { MOODS, SUCCESS_FOR, Steady, badgeCount, mood as moodOf } from './robot.js';
 import { EndOfSpeech, latestReply, offeredVoices, pickVoice, planIn, sentences, speakable, speechLang, voiceChoice } from './converse.js';
 import { CHARACTERS, CHARACTER_SETTING, CHOICES, FACES, PROJECT_CHARACTERS, characterLabel, characterSettingFor, drawCharacter, pickCharacter, readProjectCharacters } from './characters.js';
-import { cardPicture, fileKind, filesSummary, folderOf, listZip, pdfPages, plainName, playTime, previewKind, splitName, splitSent, typeName } from './files.js';
+import { cardPicture, fileKind, filesSummary, folderOf, pdfPages, plainName, playTime, previewKind, splitName, splitSent, typeName } from './files.js';
 import { clearKept, forget, kept, keptList, keptSize, store as keepFile } from './keep.js';
 import { ACTIVE_KEY, AFTER_OPTIONS, DEFAULT_AFTER, LOCKOUT_TRIES, PIN_LENGTH, afterLabel, checkPin, cleared, dueToLock, failed, lockedOut, makePin, readLock, sameId, triesLeft, userVerified, writeLock } from './lock.js';
 
@@ -85,6 +85,8 @@ const ICONS = {
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
   pencil: svg('<path d="M4 20h4L19.5 8.5l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>'),
   cross: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+  more: svg('<circle cx="5.5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor"/>'),
+  copy: svg('<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 00-1.5-1.5H6A1.5 1.5 0 004.5 6v8A1.5 1.5 0 006 15.5h2.5"/>'),
   play: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg>`,
   brain: svg('<path d="M9 4a3 3 0 00-3 3 3 3 0 00-2 5 3 3 0 002 5 3 3 0 006 0V7a3 3 0 00-3-3zM15 4a3 3 0 013 3 3 3 0 012 5 3 3 0 01-2 5 3 3 0 01-6 0"/>'),
   at: svg('<circle cx="12" cy="12" r="3.6"/><path d="M15.6 8.4v4.8a2.6 2.6 0 005.2 0V12a8.8 8.8 0 10-3.6 7.1"/>'),
@@ -623,7 +625,9 @@ function sheet(title, ...content) {
   const panel = h('div', { class: 'panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': own ? title.label : title, tabindex: '-1', onclick: (e) => e.stopPropagation() }, h('div', { class: 'grip' }), own ? title.head : h('h3', {}, title), ...content);
   // Pulled down from its top, the sheet goes away.
   let from = null;
-  panel.addEventListener('touchstart', (e) => ((sheetPressed = true), (from = panel.scrollTop <= 0 ? e.touches[0].clientY : null)), { passive: true });
+  // In the fullscreen preview, not from text that scrolls back up, nor from its menu.
+  const scrolled = (target) => target.closest?.('.fpv-menu') || (target.closest?.('.fpv-media.text')?.scrollTop ?? 0) > 0;
+  panel.addEventListener('touchstart', (e) => ((sheetPressed = true), (from = panel.scrollTop <= 0 && !scrolled(e.target) ? e.touches[0].clientY : null)), { passive: true });
   panel.addEventListener('touchmove', (e) => from != null && (panel.style.transform = `translateY(${Math.max(0, e.touches[0].clientY - from)}px)`), { passive: true });
   panel.addEventListener('touchend', (e) => {
     sheetPressed = false;
@@ -635,6 +639,7 @@ function sheet(title, ...content) {
   });
   panel.addEventListener('pointerdown', () => (sheetPressed = true));
   for (const end of ['pointerup', 'pointercancel', 'pointerleave']) panel.addEventListener(end, () => (sheetPressed = false));
+  el.classList.remove('full'); // the file preview puts it back after drawing itself
   el.replaceChildren(panel);
   el.hidden = false;
   el.onclick = closeSheet;
@@ -644,6 +649,7 @@ const closeSheet = () => {
   const wasOpen = !$('sheet').hidden;
   for (const media of $('sheet').querySelectorAll('video, audio')) media.pause();
   $('sheet').hidden = true;
+  $('sheet').classList.remove('full');
   state.picking = false;
   liveSheet = null;
   sheetPressed = false;
@@ -2186,7 +2192,6 @@ async function openFile(src, f = {}) {
   const id = transferId(); // this preview, so a later one is never mistaken for it
   let shown = null; // { file, saved, reason, smaller } once there is a file to show
   let failure = null;
-  let details = false;
   let media = null; // made once and moved into each redraw, so a redraw does not stop a video
   // Still on screen: closed, or replaced by another sheet, it is never drawn again.
   const mine = () => !$('sheet').hidden && $('sheet').querySelector('.panel')?.dataset.pv === id;
@@ -2199,10 +2204,11 @@ async function openFile(src, f = {}) {
     if (!first && !mine()) return;
     const t = transfers.get(src.where);
     sheetKeeps = media;
-    sheet({ label: meta.name, head: previewHead(meta, shown, t, failure) }, ...previewBody(meta, shown, t, failure, { retry: start, cancel }), sourceRow(meta, shown, () => ((details = !details), draw()), details), previewActions(meta, shown));
+    sheet({ label: meta.name, head: previewHead(meta, shown, () => previewMenu(meta, shown)) }, ...previewBody(meta, shown, t, failure, { retry: start, cancel }), previewFoot(meta, shown, t, failure));
     sheetKeeps = null;
     const panel = $('sheet').querySelector('.panel');
     panel.classList.add('fpv');
+    $('sheet').classList.add('full');
     panel.dataset.pv = id;
     const slot = panel.querySelector('.fpv-stage');
     if (slot && shown) slot.replaceChildren((media ??= previewMedia(shown.file, meta)));
@@ -2245,22 +2251,30 @@ async function openFile(src, f = {}) {
   start();
 }
 
-/** Icon, name, kind · size, whether it is kept here, and Share and Close. */
-function previewHead(meta, shown, t, failure) {
-  const kind = previewKind(meta.type ?? meta.mime, meta.name);
+/** "PNG Image · 175 KB · 3 pages · 0:42": what is known of the file, under its name. */
+const previewFacts = (meta) => factLine([typeName(meta.type ?? meta.mime, meta.name), Number.isFinite(meta.bytes) ? fileSize(meta.bytes) : null, meta.pages ? `${meta.pages} page${meta.pages === 1 ? '' : 's'}` : null, playTime(meta.duration)]);
+
+/**
+ * The bar over the top of the fullscreen preview: Close, the name and its facts, More (the menu of
+ * everything else) and Share. Share is also how a file is saved: on a phone the share sheet is
+ * where "Save Image", "Save Video" and "Save to Files" live, so a separate Save would do the same.
+ */
+function previewHead(meta, shown, menu = null, extra = null) {
   const { stem, ext } = splitName(meta.name);
-  const share = h('button', { type: 'button', class: 'fpv-icon', 'aria-label': `Share ${meta.name}`, disabled: !shown, onclick: () => shown && saveFile(shown.file, previewUrl) }, h('span', { class: 'ico', icon: 'share' }));
   const close = h('button', { type: 'button', class: 'fpv-icon', 'aria-label': 'Close', onclick: closeSheet }, h('span', { class: 'ico', icon: 'cross' }));
-  const tile = h('span', { class: `fpv-tile t-${fileKind(meta.name).tone}`, icon: kind === 'image' ? 'image' : kind === 'video' ? 'play' : kind === 'audio' ? 'wave' : 'file' });
-  const pages = meta.pages ? `${meta.pages} page${meta.pages === 1 ? '' : 's'}` : null;
-  const facts = factLine([typeName(meta.type ?? meta.mime, meta.name), Number.isFinite(meta.bytes) ? fileSize(meta.bytes) : null, pages, playTime(meta.duration)]);
+  const more = menu && h('button', { type: 'button', class: 'fpv-icon fpv-more', 'aria-label': `More about ${meta.name}`, 'aria-haspopup': 'dialog', onclick: menu }, h('span', { class: 'ico', icon: 'more' }));
+  const share = shown !== undefined && h('button', { type: 'button', class: 'fpv-share', 'aria-label': `Share or save ${meta.name}`, disabled: !shown, onclick: () => shown && saveFile(shown.file, previewUrl) }, 'Share');
+  return h('div', { class: 'fpv-head' }, close, h('div', { class: 'fpv-title' }, h('h3', { class: 'fname', title: meta.name }, h('span', { class: 'stem' }, stem), ext && h('span', { class: 'ext' }, ext)), h('span', { class: 'fpv-facts' }, previewFacts(meta))), more, share, extra);
+}
+
+/** Under the file: whether it is kept on this phone, and the folder it is in on the Mac. */
+function previewFoot(meta, shown, t, failure) {
+  const folder = meta.file && folderOf(meta.file);
   return h(
     'div',
-    { class: 'fpv-head' },
-    tile,
-    h('div', { class: 'fpv-title' }, h('h3', { class: 'fname', title: meta.name }, h('span', { class: 'stem' }, stem), ext && h('span', { class: 'ext' }, ext)), h('span', { class: 'fpv-facts' }, facts), previewStatus(meta, shown, t, failure)),
-    share,
-    close,
+    { class: 'fpv-foot' },
+    shown?.smaller && h('div', { class: 'fpv-note' }, 'A smaller copy: the file on the Mac was too large to send whole.'),
+    h('div', { class: 'fpv-line' }, previewStatus(meta, shown, t, failure), folder && h('span', { class: 'fpv-where' }, h('span', { class: 'ico', icon: 'folder' }), folder.replace('/', ' / '))),
   );
 }
 
@@ -2276,26 +2290,32 @@ function previewStatus(meta, shown, t, failure) {
   return h('span', { class: `fpv-status ${tone}`, role: 'status' }, tone === 'success' && h('span', { class: 'ico', icon: 'check' }), text);
 }
 
-/** Bytes that arrived of how many, as a bar, with Cancel. Never a guess: no total, no percentage. */
+/** Bytes that arrived of how many, as a ring, with Cancel. Never a guess: no total, no percentage. */
 function progressBlock(t, cancel) {
   const share = t.total ? Math.min(1, t.got / t.total) : null;
   return h(
     'div',
     { class: 'fpv-progress' },
-    h('div', { class: `bar${share == null ? ' indeterminate' : ''}`, role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', ...(share == null ? {} : { 'aria-valuenow': String(Math.round(share * 100)) }) }, h('span', { style: share == null ? '' : `width:${(share * 100).toFixed(1)}%` })),
-    h('div', { class: 'row-line' }, h('span', { class: 'muted small' }, share == null ? 'Fetching from your Mac…' : `${fileSize(t.got)} of ${fileSize(t.total)}`), h('button', { type: 'button', class: 'linkish', onclick: cancel }, 'Cancel')),
+    h('div', { class: `fpv-ring${share == null ? ' spin' : ''}`, style: share == null ? '' : `--p:${share}`, role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', ...(share == null ? {} : { 'aria-valuenow': String(Math.round(share * 100)) }) }, share != null && h('b', {}, `${Math.round(share * 100)}%`)),
+    h('p', {}, share == null ? 'Fetching from your Mac…' : `${fileSize(t.got)} of ${fileSize(t.total)}`),
+    h('button', { type: 'button', class: 'fpv-pill', onclick: cancel }, 'Cancel'),
   );
 }
 
-/** The middle of the sheet: the file itself, its progress while it comes, or what went wrong. */
+/**
+ * The middle of the screen: the file itself, its progress while it comes, or what went wrong. Until
+ * the file is here, the card's small picture of it (when the Mac made one) stands behind, blurred.
+ */
 function previewBody(meta, shown, t, failure, { retry, cancel }) {
-  if (shown) return [h('div', { class: 'fpv-stage' }), shown.smaller && h('div', { class: 'muted viewer-note' }, 'A smaller copy: the file on the Mac was too large to send whole.')];
+  if (shown) return [h('div', { class: 'fpv-stage' })];
+  const picture = cardPicture(meta.thumb);
+  const behind = picture && h('img', { class: 'fpv-behind', src: `data:image/jpeg;base64,${picture}`, alt: '', 'aria-hidden': 'true' });
   if (failure) {
     const gone = t?.state === 'unavailable';
-    return [h('div', { class: 'fpv-stage empty' }, h('span', { class: 'ico big', icon: gone ? 'alert' : 'cloud' }), h('p', {}, gone ? 'The file is no longer available on your Mac.' : failure), !gone && h('button', { type: 'button', class: 'btn small', onclick: retry }, 'Retry'))];
+    return [h('div', { class: 'fpv-stage empty' }, behind, h('span', { class: 'ico big', icon: gone ? 'alert' : 'cloud' }), h('p', {}, gone ? 'The file is no longer available on your Mac.' : failure), !gone && h('button', { type: 'button', class: 'fpv-pill', onclick: retry }, 'Retry'))];
   }
-  if (t?.state === 'downloading') return [h('div', { class: 'fpv-stage empty' }, h('span', { class: 'ico big', icon: 'download' }), progressBlock(t, cancel))];
-  return [h('div', { class: 'fpv-stage empty' }, h('span', { class: 'muted' }, 'Looking for it on this phone…'))];
+  if (t?.state === 'downloading') return [h('div', { class: 'fpv-stage empty' }, behind, progressBlock(t, cancel))];
+  return [h('div', { class: 'fpv-stage empty' }, behind, h('span', { class: 'muted' }, 'Looking for it on this phone…'))];
 }
 
 /**
@@ -2313,7 +2333,7 @@ function previewInner(file, meta, holder) {
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = URL.createObjectURL(file);
   const url = previewUrl;
-  const broken = (el, why = 'Unable to preview this file.') => el.replaceWith(h('div', { class: 'fpv-broken' }, h('span', { class: 'ico big', icon: 'alert' }), h('p', {}, why), h('p', { class: 'muted small' }, 'The button below still saves the file.')));
+  const broken = (el, why = 'Unable to preview this file.') => el.replaceWith(h('div', { class: 'fpv-broken' }, h('span', { class: 'ico big', icon: 'alert' }), h('p', {}, why), h('p', { class: 'muted small' }, 'Share still saves the file.')));
   const kind = previewKind(file.type, file.name);
   if (kind === 'image') {
     const img = h('img', { class: 'fpv-media', src: url, alt: file.name, onclick: () => zoomView(url, file.name) });
@@ -2325,11 +2345,11 @@ function previewInner(file, meta, holder) {
     const video = h('video', { class: 'fpv-media', src: url, controls: true, playsinline: true, preload: 'metadata', ...(poster ? { poster: `data:image/jpeg;base64,${poster}` } : {}) });
     video.addEventListener('error', () => broken(video, 'This video cannot be played on this phone. It may be encoded in a way the phone does not support.'), { once: true });
     video.addEventListener('loadedmetadata', () => {
-      if (!meta.duration && Number.isFinite(video.duration)) (meta.duration = video.duration), $('sheet').querySelector('.fpv-facts')?.replaceChildren(document.createTextNode(factLine([typeName(file.type, file.name), fileSize(file.size), playTime(video.duration)])));
+      if (!meta.duration && Number.isFinite(video.duration)) (meta.duration = video.duration), $('sheet').querySelector('.fpv-facts')?.replaceChildren(document.createTextNode(previewFacts(meta)));
     });
     return video;
   }
-  if (kind === 'audio') return h('audio', { class: 'fpv-audio', src: url, controls: true });
+  if (kind === 'audio') return fileLogo(file.name, file.size, h('audio', { class: 'fpv-audio', src: url, controls: true }));
   if (kind === 'pdf') {
     // Framed only once its first bytes say PDF: the type came from the file's name on the Mac.
     const frame = h('div', { class: 'fpv-media doc wait' });
@@ -2343,7 +2363,7 @@ function previewInner(file, meta, holder) {
     if (!meta.pages && file.size <= PDF_COUNT_BYTES)
       file.arrayBuffer().then((buf) => {
         const pages = pdfPages(new TextDecoder('latin1').decode(buf));
-        if (pages && holder.isConnected) (meta.pages = pages), $('sheet').querySelector('.fpv-facts')?.replaceChildren(document.createTextNode(factLine([typeName(file.type, file.name), fileSize(file.size), `${pages} page${pages === 1 ? '' : 's'}`])));
+        if (pages && holder.isConnected) (meta.pages = pages), $('sheet').querySelector('.fpv-facts')?.replaceChildren(document.createTextNode(previewFacts(meta)));
       });
     return frame;
   }
@@ -2355,41 +2375,82 @@ function previewInner(file, meta, holder) {
       .then((text) => (pre.textContent = file.size > TEXT_PREVIEW_BYTES ? `${text}\n… (the first ${fileSize(TEXT_PREVIEW_BYTES)})` : text));
     return pre;
   }
-  if (kind === 'zip') {
-    const list = h('ul', { class: 'fpv-media zip' }, h('li', { class: 'muted' }, 'Reading…'));
-    listZip(file).then((zip) => {
-      if (!zip) return list.replaceChildren(h('li', { class: 'muted' }, 'This zip could not be read.'));
-      list.replaceChildren(...zip.entries.map((e) => h('li', { class: e.folder ? 'folder' : null }, h('span', { class: 'mono' }, e.name), !e.folder && h('span', { class: 'muted' }, fileSize(e.bytes)))));
-    });
-    return list;
-  }
-  return h('div', { class: 'fpv-broken' }, h('span', { class: 'ico big', icon: 'file' }), h('p', {}, 'Preview is not available for this file type.'), h('p', { class: 'muted small' }, 'The button below still saves the file.'));
+  // A zip, and anything else the phone cannot draw, is shown as its kind: the extension, big.
+  return fileLogo(file.name, file.size);
 }
 
-/** The folder it is in on the Mac; tapped, the details: the whole path, its type, size, dates, where it is kept. */
-function sourceRow(meta, shown, toggle, open) {
-  if (!meta.file) return null;
-  const folder = folderOf(meta.file).split('/').filter(Boolean);
-  const row = h('button', { type: 'button', class: 'fpv-src', 'aria-expanded': String(open), onclick: toggle }, h('span', { class: 'ico', icon: 'folder' }), h('span', { class: 'grow' }, ...folder.flatMap((part, i) => [i ? h('span', { class: 'sep' }, ' / ') : null, h('span', { class: i === folder.length - 1 ? 'last' : '' }, part)])), h('span', { class: `ico chev${open ? ' open' : ''}`, icon: 'chevron' }));
-  if (!open) return row;
-  const ws = state.workspaces.get(state.view.ws);
-  const fact = (label, value) => value && h('div', { class: 'fpv-fact' }, h('span', { class: 'muted' }, label), h('span', {}, value));
+/** A file shown as what it is: its extension in a large tile, the name and the size under it. */
+function fileLogo(name, bytes, extra = null) {
+  const kind = fileKind(name);
+  const ext = splitName(name).ext.slice(1).toUpperCase();
   return h(
     'div',
-    {},
-    row,
+    { class: 'fpv-logo' },
+    h('span', { class: 'fpv-ext', 'aria-hidden': 'true' }, h('span', { class: 'ico', icon: 'file' }), h('b', { class: `t-${kind.tone}` }, ext && ext.length <= 5 ? ext : kind.label)),
+    h('p', { class: 'fpv-logo-name' }, name),
+    h('p', { class: 'muted small' }, factLine([typeName(null, name), Number.isFinite(bytes) ? fileSize(bytes) : null])),
+    extra,
+  );
+}
+
+/**
+ * More, from the preview's top bar: what the file is and where it is (the facts the sheet used to
+ * spell out), with Save, Ask SEEKER about it and Copy the path on the Mac. Drawn over the preview,
+ * inside it, so the file stays open underneath and Escape or a tap outside closes only the menu.
+ */
+function previewMenu(meta, shown) {
+  const panel = $('sheet').querySelector('.panel.fpv');
+  if (!panel || panel.querySelector('.fpv-menu')) return;
+  const kind = previewKind(meta.type ?? meta.mime, meta.name);
+  const ws = state.workspaces.get(state.view.ws);
+  const close = () => {
+    layer.remove();
+    window.removeEventListener('keydown', onKey, true);
+    panel.querySelector('.fpv-more')?.focus({ preventScroll: true });
+  };
+  const onKey = (e) => e.key === 'Escape' && (e.stopImmediatePropagation(), close());
+  const item = (icon, label, run, aside = null) => h('button', { type: 'button', class: 'fpv-item', onclick: () => (close(), run()) }, h('span', { class: 'ico', icon }), h('span', { class: 'grow' }, label), aside && h('span', { class: 'aside' }, aside));
+  const fact = (label, value) => value && h('div', { class: 'fpv-fact' }, h('span', { class: 'muted' }, label), h('span', {}, value));
+  const copy = () =>
+    navigator.clipboard?.writeText(meta.file).then(
+      () => toast('Path copied.'),
+      () => toast('Could not copy the path.'),
+    );
+  const box = h(
+    'div',
+    { class: 'fpv-menu-box', role: 'dialog', 'aria-modal': 'true', 'aria-label': `More about ${meta.name}`, tabindex: '-1', onclick: (e) => e.stopPropagation() },
+    h('div', { class: 'grip' }),
+    h('div', { class: 'fpv-menu-head' }, h('span', { class: `fpv-tile t-${fileKind(meta.name).tone}`, icon: kind === 'image' ? 'image' : kind === 'video' ? 'play' : kind === 'audio' ? 'wave' : 'file' }), h('div', { class: 'fpv-title' }, h('b', { class: 'fname' }, meta.name), h('span', { class: 'fpv-facts' }, previewFacts(meta)))),
+    shown && item(kind === 'image' || kind === 'video' ? 'image' : 'folder', saveLabel(kind, shown.file), () => saveFile(shown.file, previewUrl)),
+    meta.file && item('talk', 'Ask SEEKER about this file', () => askAbout(meta.file)),
+    meta.file && item('copy', 'Copy path on Mac', copy, folderOf(meta.file)),
     h(
       'div',
       { class: 'fpv-details' },
-      fact('Name', meta.name),
       fact('Type', [typeName(meta.type ?? meta.mime, meta.name), meta.type ?? meta.mime].filter(Boolean).join(' · ')),
       fact('Size', Number.isFinite(meta.bytes) ? `${fileSize(meta.bytes)} (${meta.bytes.toLocaleString()} bytes)` : null),
       fact('Changed on the Mac', Number.isFinite(meta.modified) ? new Date(meta.modified).toLocaleString() : null),
       fact('Session', ws?.name),
       fact('On this phone', shown?.saved ? 'Kept in this app’s storage (not in Photos or Files)' : 'Not kept'),
-      placeOnMac(meta.file),
+      fact('On the Mac', meta.file && homeShort(meta.file)),
     ),
   );
+  const layer = h('div', { class: 'fpv-menu', onclick: close }, box);
+  panel.append(layer);
+  window.addEventListener('keydown', onKey, true);
+  box.focus({ preventScroll: true });
+}
+
+/** Ask SEEKER about this file: its path goes into the message box of the session open behind the preview. */
+function askAbout(path) {
+  if (state.view.name !== 'session' || $('composer').hidden) return toast('Open a session first, then ask about this file.');
+  closeSheet();
+  const before = input.value.replace(/\s+$/, '');
+  input.value = `${before ? `${before} ` : ''}"${path}" `;
+  input.focus();
+  input.selectionStart = input.selectionEnd = input.value.length;
+  grow();
+  composerState();
 }
 
 /**
@@ -2400,21 +2461,6 @@ function sourceRow(meta, shown, toggle, open) {
 function saveLabel(kind, file) {
   if (file && !navigator.canShare?.({ files: [file] })) return 'Download';
   return kind === 'image' || kind === 'video' ? 'Save to Photos' : 'Save to Files';
-}
-
-/** Fullscreen (a picture or video) or Open (a PDF, in the phone's viewer), and Save. */
-function previewActions(meta, shown) {
-  const kind = previewKind(meta.type ?? meta.mime, meta.name);
-  const media = () => $('sheet').querySelector('.fpv-media');
-  const big = kind === 'image' || kind === 'video';
-  const open = () => {
-    if (!shown) return;
-    if (kind === 'image') return zoomView(previewUrl, meta.name);
-    const video = media();
-    if (kind === 'video' && video) return video.webkitEnterFullscreen ? video.webkitEnterFullscreen() : video.requestFullscreen?.();
-    window.open(previewUrl, '_blank');
-  };
-  return h('div', { class: 'actions even fpv-actions' }, h('button', { type: 'button', class: 'btn', disabled: !shown, onclick: open }, big ? 'Fullscreen' : 'Open'), h('button', { type: 'button', class: 'btn primary', disabled: !shown, onclick: () => shown && saveFile(shown.file, previewUrl) }, saveLabel(kind, shown?.file)));
 }
 
 /** The pictures a step or message showed, tapped: the whole of one, from this phone or the Mac. */
@@ -2439,11 +2485,10 @@ function previewWaiting(a) {
   if (!file) return sheet(a.name, h('img', { class: 'viewer', src: `data:image/jpeg;base64,${a.data}`, alt: a.name }), h('div', { class: 'actions even' }, remove, keepIt));
   // Named as it will be sent (`image.png`, not the phone's made-up name).
   const meta = { name: a.name, type: file.type, bytes: file.size };
-  const close = h('button', { type: 'button', class: 'fpv-icon', 'aria-label': 'Close', onclick: closeSheet }, h('span', { class: 'ico', icon: 'cross' }));
-  const { stem, ext } = splitName(a.name);
-  const head = h('div', { class: 'fpv-head' }, h('span', { class: `fpv-tile t-${fileKind(a.name).tone}`, icon: 'upload' }), h('div', { class: 'fpv-title' }, h('h3', { class: 'fname' }, h('span', { class: 'stem' }, stem), ext && h('span', { class: 'ext' }, ext)), h('span', { class: 'fpv-facts' }, factLine([typeName(file.type, a.name), fileSize(file.size)])), h('span', { class: 'fpv-status muted' }, 'Not sent yet')), close);
-  sheet({ label: a.name, head }, h('div', { class: 'fpv-stage' }, previewMedia(file, meta)), h('div', { class: 'actions even fpv-actions' }, remove, keepIt));
+  const foot = h('div', { class: 'fpv-foot' }, h('div', { class: 'fpv-line' }, h('span', { class: 'fpv-status muted' }, 'Not sent yet')), h('div', { class: 'actions even fpv-actions' }, remove, keepIt));
+  sheet({ label: a.name, head: previewHead(meta) }, h('div', { class: 'fpv-stage' }, previewMedia(file, meta)), foot);
   $('sheet').querySelector('.panel').classList.add('fpv');
+  $('sheet').classList.add('full');
 }
 
 // ── a picture made big: pinch, double-tap and drag, over everything ──
@@ -2454,6 +2499,8 @@ function zoomView(url, name) {
   let y = 0;
   let from = null; // where the fingers and the picture were when the last finger went down or up
   let lastTap = 0;
+  let down = null; // where and when the last lone finger went down: a short still tap closes the view
+  let tapTimer = 0;
   const points = new Map();
   const img = h('img', { src: url, alt: name, draggable: 'false' });
   const apply = () => (img.style.transform = `translate(${x}px, ${y}px) scale(${scale})`);
@@ -2479,9 +2526,10 @@ function zoomView(url, name) {
     apply();
   };
   const close = () => {
+    clearTimeout(tapTimer);
     layer.remove();
     window.removeEventListener('keydown', onKey, true);
-    $('sheet').querySelector('.fpv-actions .btn')?.focus({ preventScroll: true });
+    $('sheet').querySelector('.fpv-share, .fpv-actions .btn')?.focus({ preventScroll: true });
   };
   // Escape closes the big picture only, not the preview under it: caught before the sheet's own handler.
   const onKey = (e) => e.key === 'Escape' && (e.stopImmediatePropagation(), close());
@@ -2489,7 +2537,9 @@ function zoomView(url, name) {
   layer.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.zoom-close')) return;
     layer.setPointerCapture(e.pointerId);
+    clearTimeout(tapTimer); // a second tap is a double-tap, not two taps
     points.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    down = points.size === 1 ? { x: e.clientX, y: e.clientY, at: Date.now() } : null;
     if (points.size === 1) {
       const now = Date.now();
       if (now - lastTap < 300) {
@@ -2509,6 +2559,10 @@ function zoomView(url, name) {
   });
   const up = (e) => {
     points.delete(e.pointerId);
+    // One short tap that did not move, not zoomed in: back to the preview and its buttons, once it
+    // is clear no second tap follows.
+    if (e.type === 'pointerup' && !points.size && down && lastTap && scale === 1 && Date.now() - down.at < 300 && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 10) tapTimer = setTimeout(close, 320);
+    down = null;
     mark();
   };
   layer.addEventListener('pointerup', up);
