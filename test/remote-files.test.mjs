@@ -196,6 +196,24 @@ test('files: the preview opens fullscreen; a zip or any other file shows its ext
   assert.match(css, /\.fpv-media\.text \{[^}]*max-height: none/, 'text fills the screen, not a 320px box');
 });
 
+test('files: a picture or video in the preview zooms where it is, never the page', () => {
+  const app = read('app.js');
+  const fn = (name) => app.slice(app.indexOf(`function ${name}(`), app.indexOf('\n}\n', app.indexOf(`function ${name}(`)));
+  const inner = fn('previewInner');
+  assert.match(inner, /pinchZoom\(holder, img\)/, 'a picture pinches in place');
+  assert.match(inner, /pinchZoom\(holder, video, \{ doubleTap: false \}\)/, 'a video pinches too, its controls keep the double-tap');
+  assert.doesNotMatch(app, /zoomView\(/, 'no second fullscreen layer over the preview');
+  const zoom = fn('pinchZoom');
+  assert.match(zoom, /Math\.min\(6, Math\.max\(1, s\)\)/, 'from whole to six times, never smaller than the screen');
+  assert.match(zoom, /if \(points\.size >= 2 \|\| scale > 1\)[^\n]*setPointerCapture/, 'a lone tap on a video control is not taken');
+  // iOS page pinch is refused only while the fullscreen preview is open.
+  assert.match(app, /'gesturestart', 'gesturechange'\]\) document\.addEventListener\(type, \(e\) => \$\('sheet'\)\.classList\.contains\('full'\) && e\.preventDefault\(\)/);
+  const css = read('style.css');
+  assert.match(css, /\.fpv-holder\.pinch \{\s*touch-action: none;/);
+  assert.match(css, /#sheet\.full \{\s*touch-action: pan-x pan-y;/, 'the rest of the preview scrolls but does not pinch the page');
+  assert.doesNotMatch(css, /\.zoom-close|^\.zoom \{/m);
+});
+
 test('files: the phone asks the Mac by message and place, never by path', () => {
   const app = read('app.js');
   assert.match(app, /command\('download', \{ ws: src\.ws, item: src\.item, index: src\.index, req \}/);

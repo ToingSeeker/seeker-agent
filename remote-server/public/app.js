@@ -2336,8 +2336,9 @@ function previewInner(file, meta, holder) {
   const broken = (el, why = 'Unable to preview this file.') => el.replaceWith(h('div', { class: 'fpv-broken' }, h('span', { class: 'ico big', icon: 'alert' }), h('p', {}, why), h('p', { class: 'muted small' }, 'Share still saves the file.')));
   const kind = previewKind(file.type, file.name);
   if (kind === 'image') {
-    const img = h('img', { class: 'fpv-media', src: url, alt: file.name, onclick: () => zoomView(url, file.name) });
+    const img = h('img', { class: 'fpv-media', src: url, alt: file.name, draggable: 'false' });
     img.addEventListener('error', () => broken(img), { once: true });
+    pinchZoom(holder, img);
     return img;
   }
   if (kind === 'video') {
@@ -2347,6 +2348,7 @@ function previewInner(file, meta, holder) {
     video.addEventListener('loadedmetadata', () => {
       if (!meta.duration && Number.isFinite(video.duration)) (meta.duration = video.duration), $('sheet').querySelector('.fpv-facts')?.replaceChildren(document.createTextNode(previewFacts(meta)));
     });
+    pinchZoom(holder, video, { doubleTap: false });
     return video;
   }
   if (kind === 'audio') return fileLogo(file.name, file.size, h('audio', { class: 'fpv-audio', src: url, controls: true }));
@@ -2491,23 +2493,38 @@ function previewWaiting(a) {
   $('sheet').classList.add('full');
 }
 
-// ── a picture made big: pinch, double-tap and drag, over everything ──
-function zoomView(url, name) {
-  if (!url) return;
+// ── a picture or video zoomed where it is: pinch, double-tap and drag ──
+/**
+ * Zooms `target` inside `area` with the fingers: pinch about the point between them, drag once zoomed
+ * in, double-tap to zoom in and back out. The page itself never zooms here (touch-action: none on
+ * the area, and iOS's own page pinch is refused while the preview is open). A video keeps its own
+ * controls: one finger only drags it once it is zoomed, and a double-tap only zooms it back out.
+ */
+function pinchZoom(area, target, { doubleTap = true } = {}) {
   let scale = 1;
   let x = 0;
   let y = 0;
   let from = null; // where the fingers and the picture were when the last finger went down or up
-  let lastTap = 0;
-  let down = null; // where and when the last lone finger went down: a short still tap closes the view
-  let tapTimer = 0;
+  let lastTap = null; // where and when the last tap ended, for a double-tap
+  let down = null; // where and when a lone finger went down: a tap if it comes up soon, still
   const points = new Map();
-  const img = h('img', { src: url, alt: name, draggable: 'false' });
-  const apply = () => (img.style.transform = `translate(${x}px, ${y}px) scale(${scale})`);
-  const centre = () => ({ x: layer.clientWidth / 2, y: layer.clientHeight / 2 });
+  area.classList.add('pinch');
+  const apply = () => {
+    // Never dragged further than its own zoomed edges: some of it always stays on screen.
+    const mx = ((scale - 1) * area.clientWidth) / 2;
+    const my = ((scale - 1) * area.clientHeight) / 2;
+    x = Math.min(mx, Math.max(-mx, x));
+    y = Math.min(my, Math.max(-my, y));
+    target.style.transform = scale === 1 ? '' : `translate(${x}px, ${y}px) scale(${scale})`;
+    area.classList.toggle('zoomed', scale > 1);
+  };
+  const centre = () => {
+    const r = area.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  };
   const middle = () => {
     const p = [...points.values()];
-    return p.length === 2 ? { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2, d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) } : { ...p[0], d: 0 };
+    return p.length >= 2 ? { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2, d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) } : { ...p[0], d: 0 };
   };
   // The picture's place and the fingers' middle when a finger last went down or up.
   const mark = () => {
@@ -2525,52 +2542,39 @@ function zoomView(url, name) {
     if (scale === 1) x = y = 0;
     apply();
   };
-  const close = () => {
-    clearTimeout(tapTimer);
-    layer.remove();
-    window.removeEventListener('keydown', onKey, true);
-    $('sheet').querySelector('.fpv-share, .fpv-actions .btn')?.focus({ preventScroll: true });
-  };
-  // Escape closes the big picture only, not the preview under it: caught before the sheet's own handler.
-  const onKey = (e) => e.key === 'Escape' && (e.stopImmediatePropagation(), close());
-  const layer = h('div', { class: 'zoom', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${name}, pinch or double-tap to zoom` }, img, h('button', { type: 'button', class: 'zoom-close', 'aria-label': 'Close fullscreen', icon: 'cross', onclick: close }));
-  layer.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('.zoom-close')) return;
-    layer.setPointerCapture(e.pointerId);
-    clearTimeout(tapTimer); // a second tap is a double-tap, not two taps
+  area.addEventListener('pointerdown', (e) => {
     points.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    down = points.size === 1 ? { x: e.clientX, y: e.clientY, at: Date.now() } : null;
-    if (points.size === 1) {
-      const now = Date.now();
-      if (now - lastTap < 300) {
-        mark();
-        zoomAbout(scale > 1 ? 1 : 2.5, { x: e.clientX, y: e.clientY });
-        lastTap = 0;
-      } else lastTap = now;
-    }
+    // Held only for a pinch or a drag, so a tap on a video's own controls still reaches them.
+    if (points.size >= 2 || scale > 1) for (const id of points.keys()) area.hasPointerCapture?.(id) || area.setPointerCapture?.(id);
+    down = points.size === 1 ? { x: e.clientX, y: e.clientY, at: Date.now() } : null; // a pinch is never a tap
     mark();
   });
-  layer.addEventListener('pointermove', (e) => {
+  area.addEventListener('pointermove', (e) => {
     if (!points.has(e.pointerId) || !from) return;
     points.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const m = middle();
-    if (points.size === 2 && from.d) zoomAbout((from.scale * m.d) / from.d, { x: from.mx, y: from.my }, m);
+    if (points.size >= 2 && from.d) zoomAbout((from.scale * m.d) / from.d, { x: from.mx, y: from.my }, m);
     else if (points.size === 1 && scale > 1) (x = from.tx + m.x - from.mx), (y = from.ty + m.y - from.my), apply();
   });
   const up = (e) => {
-    points.delete(e.pointerId);
-    // One short tap that did not move, not zoomed in: back to the preview and its buttons, once it
-    // is clear no second tap follows.
-    if (e.type === 'pointerup' && !points.size && down && lastTap && scale === 1 && Date.now() - down.at < 300 && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 10) tapTimer = setTimeout(close, 320);
+    if (!points.delete(e.pointerId)) return;
+    // Two short still taps close together: zoom in about them, or back out when zoomed.
+    const now = Date.now();
+    const tap = e.type === 'pointerup' && !points.size && down && now - down.at < 300 && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 10;
+    if (tap && lastTap && now - lastTap.at < 300 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40 && (doubleTap || scale > 1)) {
+      from = { scale, tx: x, ty: y };
+      zoomAbout(scale > 1 ? 1 : 2.5, { x: e.clientX, y: e.clientY });
+      lastTap = null;
+    } else lastTap = tap ? { x: e.clientX, y: e.clientY, at: now } : null;
     down = null;
     mark();
   };
-  layer.addEventListener('pointerup', up);
-  layer.addEventListener('pointercancel', up);
-  window.addEventListener('keydown', onKey, true);
-  document.body.append(layer);
-  layer.querySelector('.zoom-close').focus({ preventScroll: true });
+  area.addEventListener('pointerup', up);
+  area.addEventListener('pointercancel', up);
 }
+// iOS zooms the whole page on a pinch even where touch-action says no: inside the fullscreen preview
+// the pinch belongs to the file.
+for (const type of ['gesturestart', 'gesturechange']) document.addEventListener(type, (e) => $('sheet').classList.contains('full') && e.preventDefault(), { passive: false });
 
 function entryOf(item) {
   // The time sits beside the entry's label, so what follows uses the full width of the screen.

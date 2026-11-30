@@ -192,9 +192,9 @@ video its length, read from the file's own header; elsewhere the card shows the 
 The round button on a card saves the file on the phone without opening it: a ring fills with the bytes
 that have arrived (tap it to cancel), then a check; tap the check to share it. A file gone from the Mac
 shows a warning instead. Tapping the rest of the card opens the preview fullscreen, on black: a picture
-as large as the screen allows (tap it to pinch, double-tap and drag; one tap goes back), a PDF in the
-page, text as text, a video with the phone's own player (never autoplaying, stopped when the preview
-closes), and a zip or any file the phone cannot draw as its extension in a large tile in the middle.
+as large as the screen allows (pinch, double-tap and drag zoom it right there, never the app), a PDF in
+the page, text as text, a video with the phone's own player (never autoplaying, stopped when the preview
+closes; pinch zooms it too), and a zip or any file the phone cannot draw as its extension in a large tile in the middle.
 While the file comes from the Mac, its card picture stands behind blurred, with a ring of the bytes that
 arrived and **Cancel**. The bar at the top holds Close, the name, **⋯** and **Share**; the line at the foot
 says whether it is kept on this phone and which folder it is in on the Mac. Pull down to close. **⋯**
