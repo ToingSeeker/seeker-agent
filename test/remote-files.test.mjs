@@ -166,6 +166,36 @@ test('files: a file card opens the file and its button only saves it, each its o
   assert.match(css, /\.fpv-media \{[^}]*object-fit: contain/, 'the preview never crops');
 });
 
+test('files: the preview opens fullscreen; a zip or any other file shows its extension in the middle', () => {
+  const app = read('app.js');
+  const fn = (name) => app.slice(app.indexOf(`function ${name}(`), app.indexOf('\n}\n', app.indexOf(`function ${name}(`)));
+  const open = fn('openFile');
+  assert.match(open, /classList\.add\('fpv'\);\s*\$\('sheet'\)\.classList\.add\('full'\)/, 'drawn over the whole screen');
+  assert.doesNotMatch(open, /sourceRow|previewActions/, 'no buttons below the file any more: they are in the top bar and More');
+  // The fullscreen look ends with the preview, whatever replaces or closes it.
+  assert.match(fn('sheet'), /el\.classList\.remove\('full'\)/);
+  assert.match(app.slice(app.indexOf('const closeSheet'), app.indexOf('};', app.indexOf('const closeSheet'))), /classList\.remove\('full'\)/);
+  const head = fn('previewHead');
+  assert.match(head, /'aria-label': 'Close'/);
+  assert.match(head, /class: 'fpv-share'[^]*disabled: !shown/, 'Share waits for the file');
+  assert.match(head, /class: 'fpv-icon fpv-more'/);
+  const inner = fn('previewInner');
+  assert.match(inner, /return fileLogo\(file\.name, file\.size\);\s*$/, 'a zip and an unknown file end as the logo');
+  assert.doesNotMatch(app, /listZip\(/, 'a zip is no longer listed');
+  assert.match(fn('fileLogo'), /class: 'fpv-ext'/);
+  // More keeps what the sheet used to show, and closes on its own without closing the preview.
+  const menu = fn('previewMenu');
+  for (const label of ['saveLabel(kind, shown.file)', "'Ask SEEKER about this file'", "'Copy path on Mac'", "fact('On this phone'", "fact('On the Mac'"]) assert.ok(menu.includes(label), label);
+  assert.match(menu, /e\.key === 'Escape' && \(e\.stopImmediatePropagation\(\), close\(\)\)/);
+  // Asking about a file puts its path in the message box, never sends it.
+  const ask = fn('askAbout');
+  assert.match(ask, /input\.value = /);
+  assert.doesNotMatch(ask, /command\(|send\(/);
+  const css = read('style.css');
+  assert.match(css, /#sheet\.full \.panel\.fpv \{[^}]*height: 100%/);
+  assert.match(css, /\.fpv-media\.text \{[^}]*max-height: none/, 'text fills the screen, not a 320px box');
+});
+
 test('files: the phone asks the Mac by message and place, never by path', () => {
   const app = read('app.js');
   assert.match(app, /command\('download', \{ ws: src\.ws, item: src\.item, index: src\.index, req \}/);

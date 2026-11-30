@@ -575,13 +575,19 @@ video, atau fotonya), dan video membawa durasinya yang dibaca dari header file i
 lain kartu menampilkan jenis filenya saja. Tombol bulat di kartu menyimpan file di HP tanpa membukanya:
 cincinnya terisi sesuai byte yang sudah tiba (ketuk untuk membatalkan), lalu berubah jadi centang;
 ketuk centangnya untuk membagikan file. File yang sudah tidak ada di Mac menampilkan tanda peringatan.
-Ketuk bagian lain kartu untuk membuka pratinjau: gambar utuh (**Fullscreen** untuk cubit, ketuk dua kali
-dan geser), PDF langsung di halaman, video dengan pemutar bawaan HP (tidak pernah autoplay, berhenti
-saat lembar ditutup), dan folder tempatnya di Mac, yang bisa dibuka untuk melihat path lengkap, jenis,
-ukuran dan tanggalnya. **Save to Photos** (gambar atau video) atau **Save to Files** (file lain) membuka
-share sheet; satu ketukan lagi di "Simpan Gambar", "Simpan Video" atau "Simpan ke File" menyelesaikannya,
-karena web app tidak bisa menulis ke Photos sendiri. Tombol share di pojok atas membuka sheet yang sama
-untuk AirDrop dan aplikasi lain. Tanpa share sheet (browser desktop) tombolnya jadi **Download**. PDF baru ditampilkan kalau byte awalnya memang PDF. Sama seperti gambar, HP hanya menyebut
+Ketuk bagian lain kartu untuk membuka pratinjau layar penuh berlatar hitam: gambar
+sebesar yang muat di layar (ketuk untuk cubit, ketuk dua kali dan geser; sekali ketuk kembali), PDF
+langsung di halaman, teks sebagai teks, video dengan pemutar bawaan HP (tidak pernah autoplay, berhenti
+saat pratinjau ditutup), serta zip atau file lain yang tidak bisa digambar HP sebagai ekstensinya dalam
+tile besar di tengah layar. Selama file masih diambil dari Mac, gambar kecil kartunya tampil buram di
+belakang, dengan cincin byte yang sudah tiba dan tombol **Cancel**. Bar di atas berisi Close, nama file,
+**⋯** dan **Share**; baris di bawah menyebut apakah file tersimpan di HP dan di folder mana ia berada di
+Mac. Tarik ke bawah untuk menutup. **⋯** membuka **Save to Photos** (gambar atau video) atau **Save to
+Files** (file lain), **Ask SEEKER about this file** (path-nya masuk ke kotak pesan, tidak ada yang
+terkirim) dan **Copy path on Mac**, lalu jenis, ukuran, tanggal dan path lengkapnya. Save dan Share
+sama-sama membuka share sheet; satu ketukan lagi di "Simpan Gambar", "Simpan Video" atau "Simpan ke
+File" menyelesaikannya, karena web app tidak bisa menulis ke Photos sendiri. Tanpa share sheet (browser
+desktop) Save jadi **Download**. PDF baru ditampilkan kalau byte awalnya memang PDF. Sama seperti gambar, HP hanya menyebut
 jawabannya, tidak pernah path. Tiap potongan dienkripsi bersama identitas file dan urutannya, jadi relay
 tidak bisa menukar atau mengacak urutannya, dan potongan langsung dihapus dari relay begitu sisi lain
 mengambilnya. Relay menampung paling banyak 40 MB per arah sekaligus dan menyuruh pengirim menunggu kalau

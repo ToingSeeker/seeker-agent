@@ -191,13 +191,18 @@ carries a small picture made by Quick Look (a PDF's first page, a frame of a vid
 video its length, read from the file's own header; elsewhere the card shows the kind of file instead.
 The round button on a card saves the file on the phone without opening it: a ring fills with the bytes
 that have arrived (tap it to cancel), then a check; tap the check to share it. A file gone from the Mac
-shows a warning instead. Tapping the rest of the card opens the preview: a picture whole (**Fullscreen**
-to pinch, double-tap and drag), a PDF in the page, a video with the phone's own player (never
-autoplaying, stopped when the sheet closes), and the folder it is in on the Mac, which opens its full
-path, type, size and date. **Save to Photos** (a picture or video) or **Save to Files** (anything else)
-opens the share sheet, where one more tap on "Save Image", "Save Video" or "Save to Files" finishes it: a
-web app cannot write to Photos on its own. The share button at the top opens the same sheet for AirDrop
-and other apps. Without a share sheet (a desktop browser) the button is **Download**. A PDF is framed only when its first bytes say PDF. As with pictures, the phone names the answer,
+shows a warning instead. Tapping the rest of the card opens the preview fullscreen, on black: a picture
+as large as the screen allows (tap it to pinch, double-tap and drag; one tap goes back), a PDF in the
+page, text as text, a video with the phone's own player (never autoplaying, stopped when the preview
+closes), and a zip or any file the phone cannot draw as its extension in a large tile in the middle.
+While the file comes from the Mac, its card picture stands behind blurred, with a ring of the bytes that
+arrived and **Cancel**. The bar at the top holds Close, the name, **⋯** and **Share**; the line at the foot
+says whether it is kept on this phone and which folder it is in on the Mac. Pull down to close. **⋯**
+opens **Save to Photos** (a picture or video) or **Save to Files** (anything else), **Ask SEEKER about this
+file** (its path goes into the message box, nothing is sent) and **Copy path on Mac**, then its type,
+size, date and full path. Save and Share both open the share sheet, where one more tap on "Save Image",
+"Save Video" or "Save to Files" finishes it: a web app cannot write to Photos on its own. Without a
+share sheet (a desktop browser) Save is **Download**. A PDF is framed only when its first bytes say PDF. As with pictures, the phone names the answer,
 never a path. Each piece is sealed together with its file and its place in it, so the relay cannot swap
 or reorder them, and it is deleted from the relay as soon as the other side has taken it. The relay
 holds at most 40 MB in each direction at a time and tells the sender to wait beyond that. The Mac gives
