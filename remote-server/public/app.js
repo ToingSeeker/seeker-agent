@@ -574,7 +574,8 @@ function prose(text) {
   };
   for (const [i, chunk] of String(text).split(/```/).entries()) {
     if (i % 2) {
-      out.push(h('pre', {}, chunk.replace(/^[^\n]*\n/, '').replace(/\n$/, '')));
+      const block = chunk.replace(/^[^\n]*\n/, '').replace(/\n$/, '');
+      out.push(h('div', { class: 'codeblock' }, h('pre', {}, block), copyButton(block)));
       continue;
     }
     for (const para of chunk.split(/\n{2,}/)) {
@@ -584,6 +585,46 @@ function prose(text) {
     }
   }
   return out;
+}
+
+/**
+ * Copy, on a fenced block in a reply (a caption, a prompt, a command): the block's text exactly as
+ * written goes to the clipboard, and the button says Copied for a moment.
+ */
+function copyButton(text) {
+  const label = h('span', {}, 'Copy');
+  const mark = h('span', { class: 'ico', icon: 'copy' });
+  const btn = h('button', { type: 'button', class: 'copy-code', 'aria-label': 'Copy this block' }, mark, label);
+  btn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (!(await copyText(text))) return toast('Could not copy. Press and hold the text to copy it instead.');
+    clearTimeout(btn.timer);
+    btn.classList.add('done');
+    mark.innerHTML = ICONS.check;
+    label.textContent = 'Copied';
+    btn.timer = setTimeout(() => (btn.classList.remove('done'), (mark.innerHTML = ICONS.copy), (label.textContent = 'Copy')), 1600);
+  });
+  return btn;
+}
+
+/** Text to the clipboard: the Clipboard API, or a hidden text box copied the old way where it is missing. */
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const box = h('textarea', { readonly: true, style: 'position:fixed;top:0;left:0;opacity:0;font-size:16px' });
+    box.value = text;
+    document.body.append(box);
+    box.select();
+    box.setSelectionRange(0, text.length);
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {}
+    box.remove();
+    return ok;
+  }
 }
 
 /** A line of code, coloured: comments, strings, numbers and common keywords. Language-agnostic on purpose. */

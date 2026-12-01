@@ -910,6 +910,8 @@ kept awake while `seeker remote` runs. Stop it with Ctrl+C.
   counts as the computer reports them. Stop, Review, Resume and Retry appear only when they apply. The title
   and the Activity / Tools / Metrics tabs stay in place while the conversation scrolls, and each tab keeps
   the place you were reading.
+- **Copying from a reply** — every block in a reply (a caption, a prompt, a command) has its own **Copy**
+  at its top right: it copies that block exactly as written and says Copied for a moment.
 - **Sending while it works** — a message sent while the agent is busy asks where it should go. *Queue next*
   keeps it on the computer (`~/.seeker/queue.json`) and runs it when the current task has completed, in the
   order sent. *Steer current task* hands it to the running task, which reads it before its next step; that

@@ -259,3 +259,17 @@ test('files: a name the phone made up is shown as image, video or file; one a pe
   for (const used of ["name: plainName(file.name, data === original ? file.type : 'image/jpeg')", 'const named = plainName(file.name, file.type);', 'name: plainName(sent.name, sent.mime)', 'name: plainName(given.name, given.mime)', 'plainName(f.name ?? src.name, f.mime ?? src.mime)', 'name: plainName(kept.name, kept.type)', 'new File(parts, plainName(event.name, event.mime)'])
     assert.ok(app.includes(used), used);
 });
+
+test('replies: every fenced block (a caption, a prompt, a command) has its own Copy, copying the block exactly', () => {
+  const app = read('app.js');
+  const fn = (name) => app.slice(app.indexOf(`function ${name}(`), app.indexOf('\n}\n', app.indexOf(`function ${name}(`)));
+  assert.match(fn('prose'), /h\('div', \{ class: 'codeblock' \}, h\('pre', \{\}, block\), copyButton\(block\)\)/, 'the button copies the same text the block shows');
+  const button = fn('copyButton');
+  assert.match(button, /e\.stopPropagation\(\)/, 'copying does not also open or fold the entry');
+  assert.match(button, /await copyText\(text\)/);
+  assert.match(button, /'Copied'/);
+  // Where the Clipboard API is refused, the old way is tried before saying it failed.
+  assert.match(fn('copyText'), /navigator\.clipboard\.writeText\(text\)[^]*document\.execCommand\('copy'\)/);
+  const css = read('style.css');
+  assert.match(css, /\.codeblock pre \{[^}]*padding-top: 38px/, 'the button never covers the first line');
+});
