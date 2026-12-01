@@ -2554,6 +2554,42 @@ button.stat:active {
   margin: 10px 0 4px;
   font-size: 15px;
 }
+/* A fenced block in a reply, with Copy over its top-right corner (a caption, a prompt, a command). */
+.codeblock {
+  position: relative;
+  margin: 6px 0;
+}
+.codeblock pre {
+  margin: 0;
+  padding-top: 38px;
+}
+.copy-code {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--sk-border-subtle);
+  border-radius: 999px;
+  background: var(--sk-bg-secondary);
+  color: var(--sk-text-secondary, inherit);
+  font: 600 12px/1 var(--sans);
+  touch-action: manipulation;
+}
+.copy-code .ico {
+  width: 15px;
+  height: 15px;
+}
+.copy-code.done {
+  border-color: var(--sk-success, currentColor);
+  color: var(--sk-success, inherit);
+}
+.copy-code.done .ico {
+  color: inherit;
+}
 pre {
   margin: 6px 0;
   padding: 10px 12px;

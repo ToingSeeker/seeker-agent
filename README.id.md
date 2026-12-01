@@ -334,6 +334,8 @@ dijaga agar tidak tidur selama `seeker remote` berjalan. Hentikan dengan Ctrl+C.
   jumlah tool seperti yang dilaporkan komputer. Stop, Review, Resume dan Retry hanya muncul saat berlaku.
   Judul dan tab Activity / Tools / Metrics tetap di tempat saat percakapan digulir, dan tiap tab mengingat
   posisi bacamu.
+- **Menyalin dari jawaban** — tiap blok di jawaban (caption, prompt, perintah) punya tombol **Copy** sendiri
+  di pojok kanan atasnya: isi blok itu disalin persis apa adanya, lalu tombolnya sebentar bertuliskan Copied.
 - **Mengirim saat agen bekerja** — pesan yang dikirim saat agen sibuk akan ditanya mau dibawa ke mana. *Queue next*
   menyimpannya di komputer (`~/.seeker/queue.json`) dan menjalankannya setelah tugas yang berjalan selesai,
   sesuai urutan kirim. *Steer current task* menyerahkannya ke tugas yang sedang berjalan, yang membacanya
