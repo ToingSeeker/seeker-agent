@@ -70,7 +70,7 @@
   --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --sans: Inter, Geist, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   /* The floating dock: the height of one of its buttons. The dock itself adds its padding and edge. */
-  --nav-h: 54px;
+  --nav-h: 44px;
   /* The home indicator needs only the lowest part of the safe area; the rest is ours to use. */
   --safe-b: max(0px, env(safe-area-inset-bottom) - 16px);
   /* ── Graphite Amber Pill Glass (the layer at the end of this file) ──
@@ -4504,19 +4504,21 @@ pre {
 }
 
 /* ── bottom navigation: a floating dock ──
-   One capsule of glass held off the screen's edges, four pill buttons of equal width inside it:
-   the icon over its word. What scrolls passes beneath it (the screens leave room under their last
-   item, see #view below), and it blurs what is behind it. */
+   One small capsule of glass, centred and only as wide as its tabs. The open screen's tab is a
+   solid amber pill with its icon and word; the others are an icon alone, their word kept for screen
+   readers. What scrolls passes beneath it (the screens leave room under their last item, see #view
+   below), and it blurs what is behind it. */
 #nav {
   position: absolute;
-  left: 16px;
-  right: 16px;
+  left: 0;
+  right: 0;
   bottom: var(--sk-dock-gap);
   z-index: 15;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px; /* five tabs: room for "Approvals" in full on a 390 px phone */
-  max-width: 460px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  max-width: calc(100% - 24px);
   margin: 0 auto;
   padding: 6px;
   border: 1px solid var(--sk-glass-border);
@@ -4525,48 +4527,59 @@ pre {
 #nav button {
   position: relative;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  min-width: 0;
+  gap: 7px;
+  min-width: var(--nav-h);
   min-height: var(--nav-h);
-  padding: 0 2px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0 12px;
+  border: 1px solid transparent;
   border-radius: var(--sk-radius-pill);
-  font: 550 11px/1.15 var(--sans);
+  font: 650 13px/1 var(--sans);
   color: var(--sk-text-secondary);
   white-space: nowrap;
 }
-#nav .label {
-  max-width: 100%;
+#nav button:not(.active) .label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
   overflow: hidden;
-  text-overflow: ellipsis;
+  clip-path: inset(50%);
+}
+#nav button.active {
+  padding: 0 16px 0 14px;
+}
+#nav button.active:has(.count) {
+  gap: 14px; /* the count sits past the icon's corner; keep it off the word */
 }
 #nav .ico {
   position: relative;
+  flex: none;
   width: 21px;
   height: 21px;
   color: var(--sk-text-primary);
-  opacity: 0.86;
+  opacity: 0.72;
 }
 #nav button.active,
 #nav button.active .ico {
-  color: var(--sk-amber);
+  color: var(--sk-on-primary);
   opacity: 1;
 }
 #nav .count {
   position: absolute;
-  top: -6px;
-  right: -11px;
+  top: -7px;
+  right: -10px;
   border: 2px solid var(--sk-bg-raised);
   min-width: 21px;
   height: 21px;
   line-height: 17px;
 }
-/* While a field has the on-screen keyboard, the app is only as tall as what is visible, which would
-   lift the dock onto the keys and take space from the list. It comes back as the keyboard closes.
-   Only a keyboard that takes room does this (app.js measures it), never focus alone. */
+/* On the amber pill the count turns dark, or it would melt into it. */
+#nav button.active .count {
+  border-color: var(--sk-amber);
+  background: var(--sk-on-primary);
+  color: var(--sk-amber-bright);
+}
 .keyboard #nav {
   display: none;
 }
@@ -4578,14 +4591,12 @@ pre {
   padding-bottom: 24px;
 }
 @media (max-width: 350px) {
-  #nav {
-    left: 12px;
-    right: 12px;
-    gap: 4px;
-    padding: 6px;
-  }
   #nav button {
-    font-size: 10.5px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  #nav button.active {
+    padding: 0 12px 0 10px;
   }
   #nav .ico {
     width: 20px;
@@ -5988,8 +5999,7 @@ pre,
 .icon-btn.on,
 .mode.on,
 .sw-action.all,
-.projects-btn.on,
-#nav button.active {
+.projects-btn.on {
   border-color: var(--sk-amber-edge);
   background: var(--sk-amber-glass);
   box-shadow: var(--sk-amber-glow);
@@ -6078,11 +6088,17 @@ pre,
   -webkit-backdrop-filter: var(--sk-glass-blur);
   backdrop-filter: var(--sk-glass-blur);
 }
-/* Inside the dock only the open screen has a pill (amber glass); the others are an icon and a word. */
+/* Inside the dock only the open screen has a pill (solid amber); the others are an icon alone. */
 #nav button:not(.active) {
   border-color: transparent;
   background: none;
   box-shadow: none;
+}
+/* The open screen's tab is solid amber, lit from above, like the buttons that act. */
+#nav button.active {
+  border-color: rgba(255, 200, 120, 0.6);
+  background: linear-gradient(180deg, var(--sk-amber-bright), var(--sk-amber) 55%, color-mix(in srgb, var(--sk-amber) 88%, black));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 6px 18px rgba(255, 140, 0, 0.26);
 }
 /* The brand bar stays on top of what scrolls; it blurs it rather than painting a solid band. */
 .brand {
