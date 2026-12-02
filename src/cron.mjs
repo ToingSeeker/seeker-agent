@@ -338,10 +338,54 @@ export function recordRun(job, { reply, error = null, now = new Date() }) {
   const jobs = readJobs();
   const stored = jobs.find((j) => j.id === job.id);
   if (stored) {
-    Object.assign(stored, { last_status: error ? 'error' : 'ok', last_error: error });
+    Object.assign(stored, { last_status: error ? 'error' : 'ok', last_error: error, last_run_at: now.toISOString() }); // a run started by hand counts too
     writeJobs(jobs);
   }
   return file;
+}
+
+// A run's file is named from the moment it ran (see recordRun); ids are 12 hex digits. Only names of this
+// shape are read, so nothing outside a job's own output folder can be reached through them.
+const JOB_ID = /^[0-9a-f]{12}$/;
+const RUN_FILE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.md$/;
+const RUN_MAX_BYTES = 64 * 1024; // sent to the phone through the relay's log, so kept modest
+
+/** When the run saved in `file` happened, from its name. */
+const runTime = (file) => file.slice(0, -3).replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, 'T$1:$2:$3.$4Z');
+
+/** A job's saved runs, newest first: { file, at, ok, bytes }. Empty for an unknown id or a job never run. */
+export function listRuns(id, limit = 50) {
+  if (!JOB_ID.test(String(id))) return [];
+  const dir = path.join(CRON_DIR, 'output', id);
+  let names;
+  try {
+    names = fs.readdirSync(dir).filter((n) => RUN_FILE.test(n));
+  } catch {
+    return [];
+  }
+  return names
+    .sort()
+    .reverse()
+    .slice(0, limit)
+    .map((file) => {
+      const full = path.join(dir, file);
+      const stat = fs.lstatSync(full);
+      if (!stat.isFile()) return null;
+      // The second line says how it went: "<time> · ok" or "<time> · failed: …".
+      const head = fs.readFileSync(full, 'utf8').slice(0, 2000).split('\n')[2] ?? '';
+      return { file, at: runTime(file), ok: !/ · failed: /.test(head), bytes: stat.size };
+    })
+    .filter(Boolean);
+}
+
+/** One saved run's text, or null when there is no such run. Long ones are cut short. */
+export function readRun(id, file) {
+  if (!JOB_ID.test(String(id)) || !RUN_FILE.test(String(file))) return null;
+  const full = path.join(CRON_DIR, 'output', id, file);
+  const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+  if (!stat?.isFile()) return null;
+  const text = fs.readFileSync(full, 'utf8');
+  return text.length > RUN_MAX_BYTES ? `${text.slice(0, RUN_MAX_BYTES)}\n\n… (cut short; the whole reply is on the Mac, in the job's folder under ~/.seeker/cron/output)` : text;
 }
 
 /** A reply as it is shown to the user. */

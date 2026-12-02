@@ -336,6 +336,12 @@ dijaga agar tidak tidur selama `seeker remote` berjalan. Hentikan dengan Ctrl+C.
   posisi bacamu.
 - **Menyalin dari jawaban** — tiap blok di jawaban (caption, prompt, perintah) punya tombol **Copy** sendiri
   di pojok kanan atasnya: isi blok itu disalin persis apa adanya, lalu tombolnya sebentar bertuliskan Copied.
+- **Schedule** — tab tersendiri berisi job terjadwal di Mac: kapan tiap job jalan berikutnya, bagaimana run
+  terakhirnya, serta **Run now**, **Pause**/**Resume** dan **Remove**. **New** membuat job di project yang terbuka
+  dari sebuah prompt dan ritme (tiap hari, hari kerja, tiap Senin pada jam tertentu, tiap jam, sekali sejam lagi,
+  atau diketik seperti `every 2h` / `0 9 * * *`). Job yang boleh mengubah file ditanyakan sekali lagi di HP sebelum
+  dibuat. Di **Replies** jawaban tiap run bisa dibuka utuh, dengan Copy di tiap blok dan untuk seluruh jawaban;
+  notifikasi run yang selesai juga membukanya di sana. Lewat jalur ini hanya jawaban job yang tersimpan yang bisa dibaca.
 - **Mengirim saat agen bekerja** — pesan yang dikirim saat agen sibuk akan ditanya mau dibawa ke mana. *Queue next*
   menyimpannya di komputer (`~/.seeker/queue.json`) dan menjalankannya setelah tugas yang berjalan selesai,
   sesuai urutan kirim. *Steer current task* menyerahkannya ke tugas yang sedang berjalan, yang membacanya
@@ -713,7 +719,7 @@ Matikan dengan `--no-checkpoints` atau `/config checkpoints off`.
   dan tidak pernah menjalankan perintah berisiko. Jawabannya disimpan di `~/.seeker/cron/output` dan ditampilkan di
   sesi yang terbuka (atau dikirim ke HP oleh `seeker remote`). Job berjalan selama SEEKER terbuka; supaya tetap jalan
   tanpa SEEKER terbuka, suruh penjadwal sistem memanggil `seeker cron tick` tiap menit. `/cron` untuk melihat,
-  menjeda, dan menghapusnya.
+  menjeda, dan menghapusnya; tab **Schedule** di HP juga bisa.
 - **Beberapa pembantu sekaligus.** Tool `task` bisa membagikan sampai 20 pekerjaan dalam satu panggilan, masing-masing
   ke satu agen pembantu dengan konteksnya sendiri. `/config maxHelpers <n>` menentukan berapa yang jalan berdampingan
   (1 sampai 20, bawaan 20); sisanya menunggu giliran, dan laporannya kembali sesuai urutan pekerjaan diberikan.

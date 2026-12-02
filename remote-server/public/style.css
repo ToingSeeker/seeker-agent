@@ -4514,11 +4514,11 @@ pre {
   bottom: var(--sk-dock-gap);
   z-index: 15;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px; /* five tabs: room for "Approvals" in full on a 390 px phone */
   max-width: 460px;
   margin: 0 auto;
-  padding: 7px;
+  padding: 6px;
   border: 1px solid var(--sk-glass-border);
   border-radius: var(--sk-radius-pill);
 }
@@ -4531,7 +4531,7 @@ pre {
   gap: 3px;
   min-width: 0;
   min-height: var(--nav-h);
-  padding: 0 4px;
+  padding: 0 2px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: var(--sk-radius-pill);
   font: 550 11px/1.15 var(--sans);
@@ -6983,4 +6983,54 @@ button.hero-bot:focus-visible {
   display: block;
   color: var(--sk-text-muted);
   font-size: 11px;
+}
+
+/* ── Schedule: the Mac's scheduled jobs ─────────────────────────────────── */
+.page-head .job-new {
+  width: auto;
+  margin-top: 0;
+  padding: 8px 16px;
+}
+.job-prompt {
+  position: relative;
+  padding: 12px 14px;
+  border: 1px solid var(--sk-border);
+  border-radius: var(--sk-radius-lg);
+  background: var(--sk-surface);
+  overflow-wrap: anywhere;
+}
+.job-prompt .prose {
+  padding-right: 64px; /* room for the Copy button in the corner */
+}
+.job-reply {
+  overflow-wrap: anywhere;
+}
+.run-failed {
+  color: var(--sk-danger);
+}
+.job-form .job-text {
+  min-height: 120px;
+  resize: vertical;
+  font: inherit;
+  font-size: 16px;
+}
+.job-when {
+  display: flex;
+  gap: 8px;
+}
+.job-when .field {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.job-when .field[hidden],
+.job-form .field[hidden] {
+  display: none;
+}
+.job-form select.field {
+  appearance: none;
+  -webkit-appearance: none;
+}
+.job-form .job-changes {
+  margin-top: 10px;
+  padding-left: 2px;
 }

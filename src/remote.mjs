@@ -873,13 +873,16 @@ export class RemoteDaemon {
    * @param {(cwd: string, ui: WebUI, asker: Function) => Promise<{ agent, session }>} opts.build
    * @param {(line: string) => void} [opts.log]
    */
-  constructor({ config, folders, build, info = null, log = () => {}, remember = true, push = {}, link = remember ? LINK_FILE : null, queueFile = remember ? path.join(HOME_DIR, 'queue.json') : null, inbox = INBOX, transcriber = transcribe, speaker = synthesize, respawn = respawnDaemon, conversationsFile = remember ? path.join(HOME_DIR, 'remote-conversations.json') : null }) {
+  constructor({ config, folders, build, info = null, log = () => {}, remember = true, push = {}, link = remember ? LINK_FILE : null, queueFile = remember ? path.join(HOME_DIR, 'queue.json') : null, inbox = INBOX, transcriber = transcribe, speaker = synthesize, respawn = respawnDaemon, cronRun = null, conversationsFile = remember ? path.join(HOME_DIR, 'remote-conversations.json') : null }) {
     // Which saved conversation each project opened from the phone holds, so a restart continues it: folder → file.
     this.conversationsFile = conversationsFile;
     this.conversations = {};
     try {
       if (conversationsFile) this.conversations = JSON.parse(fs.readFileSync(conversationsFile, 'utf8')) ?? {};
     } catch {}
+    // Runs a scheduled job now, for "Run now" on the phone (cron-runner.mjs's runNow; replaced in tests).
+    this.cronRun = cronRun ?? (async (id, opts) => (await import('./cron-runner.mjs')).runNow(id, opts));
+    this.cronRunning = new Set(); // ids of jobs started from the phone that have not finished
     this.respawn = respawn; // starts the process that replaces this one; see restart()
     this.quit = null; // how this process ends itself (set by whoever started it); without one, restart() only stops the daemon
     this.restarting = false;
@@ -1540,6 +1543,109 @@ export class RemoteDaemon {
     saveConfig({ remote: this.config.remote });
   }
 
+  // ── scheduled jobs (cron.mjs), seen and run from the phone ──
+
+  /** The jobs as the phone's Schedule screen lists them. */
+  #cronJobs(cron) {
+    return cron.readJobs().map((j) => ({
+      id: j.id,
+      name: j.name,
+      schedule: j.schedule?.display ?? '',
+      state: j.state,
+      enabled: j.enabled === true,
+      next: j.next_run_at ?? null,
+      last: j.last_run_at ?? null,
+      status: j.last_status ?? null,
+      error: j.last_error ? String(j.last_error).slice(0, 300) : null,
+      runs: j.repeat?.completed ?? 0,
+      times: j.repeat?.times ?? null,
+      folder: tildify(j.workdir ?? ''),
+      changes: j.allow_changes === true,
+      skills: Array.isArray(j.skills) ? j.skills : [],
+      prompt: String(j.prompt ?? '').slice(0, 4000),
+      running: this.cronRunning.has(j.id),
+    }));
+  }
+
+  #sendCron(cron) {
+    this.send({ t: 'cron', jobs: this.#cronJobs(cron) });
+  }
+
+  /**
+   * What the phone asks of the scheduled jobs: list them, pause, resume, remove or run one, create
+   * one in an open project, and read the replies its runs left. Saved runs are named by job id and
+   * file name only, and cron.mjs reads nothing but its own output folder through them.
+   */
+  async #cron(command, workspace) {
+    const cron = await import('./cron.mjs');
+    const action = String(command.action ?? 'list');
+    const id = String(command.job ?? '');
+    switch (action) {
+      case 'list':
+        return this.#sendCron(cron);
+      case 'pause':
+      case 'resume':
+      case 'remove': {
+        const out = cron.manageJobs({ action, job_id: id }, { cwd: os.homedir() });
+        if (!out.success) this.send({ t: 'toast', text: /^No job with id/.test(out.error ?? '') ? 'That job is no longer on the Mac.' : out.error });
+        else this.log(`schedule · ${action} ${out.job?.name ?? out.removed}`);
+        return this.#sendCron(cron);
+      }
+      case 'create': {
+        if (!workspace) throw new Error('Choose an open project for the job to run in.');
+        const changes = command.changes === true;
+        // A job that may change files does so later with nobody watching: the phone has to have asked first.
+        if (changes && command.confirmed !== true) throw new Error('A job that may change files has to be confirmed on the phone first.');
+        const out = cron.manageJobs({ action: 'create', name: String(command.name ?? '').slice(0, 80), prompt: String(command.prompt ?? ''), schedule: String(command.schedule ?? ''), allow_changes: changes }, { cwd: workspace.cwd });
+        if (!out.success) throw new Error(out.error);
+        this.log(`schedule · created "${out.job.name}" (${out.job.schedule}${changes ? ', may change files' : ''}) in ${workspace.name}`);
+        this.#sendCron(cron);
+        return this.send({ t: 'cron_created', job: out.job.job_id, key: typeof command.key === 'string' ? command.key : null });
+      }
+      case 'run': {
+        const job = cron.readJobs().find((j) => j.id === id);
+        if (!job) throw new Error('That job is no longer on the Mac.');
+        if (this.cronRunning.has(id)) return this.send({ t: 'toast', text: `${job.name} is already running.` });
+        this.cronRunning.add(id);
+        this.log(`schedule · run now: ${job.name}`);
+        this.#sendCron(cron);
+        this.send({ t: 'toast', text: 'Running it now. The reply comes back here.' });
+        this.cronRun(id, { config: this.config, info: this.info })
+          .then((result) => this.cronDone(result))
+          .catch((err) => this.send({ t: 'toast', text: `${job.name} failed: ${err.message}` }))
+          .finally(() => {
+            this.cronRunning.delete(id);
+            this.#sendCron(cron);
+          });
+        return;
+      }
+      case 'runs':
+        return this.send({ t: 'cron_runs', job: id, runs: cron.listRuns(id) });
+      case 'read': {
+        const file = String(command.file ?? '');
+        const text = cron.readRun(id, file);
+        if (text == null) throw new Error('That reply is no longer on the Mac.');
+        return this.send({ t: 'cron_read', job: id, file, text });
+      }
+      default:
+        return;
+    }
+  }
+
+  /**
+   * A scheduled job has run, on its schedule or by "Run now": the phone's list and history follow it,
+   * and unless the run had nothing to say, a notification opens its reply.
+   */
+  async cronDone(result) {
+    if (!result?.job) return;
+    const cron = await import('./cron.mjs');
+    this.#sendCron(cron);
+    this.send({ t: 'cron_done', job: result.job.id, name: result.job.name, file: result.file ? path.basename(result.file) : null, error: result.error ?? null, silent: result.silent === true });
+    if (result.silent) return;
+    this.log(`schedule · ${result.job.name}: ${result.error ? `failed (${result.error})` : 'done'}`);
+    return this.notify({ title: `Scheduled: ${result.job.name}`, body: brief(result.error ? `Failed: ${result.error}` : result.reply), url: `/#v=job:${result.job.id}`, tag: `cron-${result.job.id}` }, result.error ? 'error' : 'done');
+  }
+
   // ── from the phone ──
   async #command(sealed) {
     let command;
@@ -1649,6 +1755,8 @@ export class RemoteDaemon {
           return this.send({ t: 'pong', id: command.id });
         case 'providers':
           return this.send({ t: 'providers', list: this.#providerList(own(workspace)) });
+        case 'cron':
+          return await this.#cron(command, workspace);
         case 'models': {
           const provider = createProvider(String(command.provider), this.config);
           const models = await provider.listModels();
