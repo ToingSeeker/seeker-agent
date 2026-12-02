@@ -347,7 +347,10 @@ test('the phone app navigates with a floating glass dock, and its lists are sepa
   assert.ok(!/#nav button:not\(\.active\) \.label \{[^}]*display: none/.test(css), 'the word is hidden from sight, not from screen readers');
   assert.match(css, /#nav button\.active \{\s*border-color: [^;]+;\s*background: linear-gradient\(180deg, var\(--sk-amber-bright\)/);
   // Every screen under it leaves room, so the last item scrolls clear; with the keyboard up the dock steps aside.
-  assert.match(css, /#view:is\(\.screen-home, \.screen-sessions, \.screen-approvals, \.screen-settings\) \{\s*padding-bottom: var\(--sk-dock-room\);/);
+  assert.match(css, /#view:is\(\.screen-home, \.screen-sessions, \.screen-approvals, \.screen-schedule, \.screen-settings\) \{\s*padding-bottom: var\(--sk-dock-room\);/);
+  // Every tab on the dock is a screen that leaves that room: a new tab cannot be forgotten in the list.
+  const roomy = css.match(/^#view:is\(([^)]*)\) \{\s*padding-bottom: var\(--sk-dock-room\);/m)?.[1] ?? '';
+  for (const [, id] of app.matchAll(/^  \['([a-z]+)', '[^']+', '[a-z]+'\],$/gm)) assert.ok(roomy.includes(`.screen-${id}`), `${id} leaves room under the dock`);
   assert.match(css, /\.keyboard #nav \{\s*display: none;/);
   // The current screen is said, not only coloured; the counts on Approvals and Sessions are said in words too.
   assert.ok(app.includes("'aria-current': state.view.name === id ? 'page' : null"));
