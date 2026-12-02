@@ -445,11 +445,8 @@ export async function main(argv) {
     process.on('SIGINT', quit);
     process.on('SIGTERM', quit);
     stayAwake();
-    startCron((r, cron) => {
-      if (r.silent) return;
-      log(`cron · ${r.job.name}: ${r.error ? `failed (${r.error})` : 'done'}`);
-      daemon.notify?.({ title: `Scheduled: ${r.job.name}`, body: (r.error ?? r.reply).replace(/\s+/g, ' ').slice(0, 160), tag: `cron-${r.job.id}` });
-    });
+    // The daemon logs it, updates the phone's Schedule screen and sends the notification.
+    startCron((r) => daemon.cronDone(r).catch(() => {}));
     console.error(`SEEKER remote · ${config.model} via ${provider.label}\nrelay  ${config.remote.url}\nTo pair a phone: seeker remote --setup   ·   Ctrl+C stops it.\n`);
     try {
       await daemon.start();

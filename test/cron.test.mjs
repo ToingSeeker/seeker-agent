@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { DEFAULTS, HOME_DIR } from '../src/config.mjs';
-import { CRON_DIR, delivered, isSilent, jobPrompt, manageJobs, nextCron, nextRun, parseCron, parseSchedule, readJobs, takeDueJobs } from '../src/cron.mjs';
+import { CRON_DIR, delivered, isSilent, jobPrompt, listRuns, manageJobs, readRun, recordRun, nextCron, nextRun, parseCron, parseSchedule, readJobs, takeDueJobs } from '../src/cron.mjs';
 import { tick } from '../src/cron-runner.mjs';
 import { Permissions } from '../src/permissions.mjs';
 
@@ -190,4 +190,37 @@ test('touching a stored job that may change files is asked about, whatever the c
   assert.match(asked[0].warning, /nobody watching/);
   await permissions.check(tool, { action: 'pause', job_id: made.job.job_id });
   assert.equal(asked.length, 3, 'pausing it changes nothing that runs');
+});
+
+test('saved replies are listed newest first and read back by job id and file name only', () => {
+  reset();
+  const made = manageJobs({ action: 'create', schedule: 'every 1h', prompt: 'report', name: 'Report' }, { cwd, now });
+  const job = readJobs().find((j) => j.id === made.job.job_id);
+  const first = recordRun(job, { reply: 'all quiet', now: new Date(Date.UTC(2026, 10, 13, 9, 0, 0, 5)) });
+  recordRun(job, { reply: '', error: 'the model returned nothing', now: new Date(Date.UTC(2026, 10, 13, 10, 0, 0, 0)) });
+  const runs = listRuns(job.id);
+  assert.deepEqual(runs.map((r) => [r.at, r.ok]), [['2026-11-13T10:00:00.000Z', false], ['2026-11-13T09:00:00.005Z', true]]);
+  assert.equal(runs[1].file, path.basename(first));
+  assert.match(readRun(job.id, runs[1].file), /^# Report\n\n2026-11-13T09:00:00.005Z · ok\n\nall quiet\n$/);
+
+  // Nothing outside the job's own output folder can be named: not by its id, not by its file.
+  fs.writeFileSync(path.join(CRON_DIR, 'jobs.md'), 'not a reply');
+  for (const [id, file] of [[job.id, '../jobs.json'], [job.id, '..'], ['..', 'jobs.json'], [`${job.id}/..`, runs[0].file], [job.id, '/etc/passwd'], [job.id, `${runs[0].file}/x`]]) {
+    assert.equal(readRun(id, file), null, `${id} ${file}`);
+  }
+  assert.deepEqual(listRuns('../cron'), []);
+  assert.deepEqual(listRuns('abcdefabcdef'), [], 'a job that never ran has none');
+  // A link planted in the folder is not followed.
+  const outside = path.join(cwd, 'secret.md');
+  fs.writeFileSync(outside, 'secret');
+  const link = path.join(CRON_DIR, 'output', job.id, '2026-01-01T00-00-00-000Z.md');
+  fs.symlinkSync(outside, link);
+  assert.equal(readRun(job.id, path.basename(link)), null);
+  assert.equal(listRuns(job.id).length, 2);
+
+  // A very long reply is cut short before it goes anywhere.
+  recordRun(job, { reply: 'x'.repeat(200_000), now: new Date(Date.UTC(2026, 10, 13, 11)) });
+  const long = readRun(job.id, listRuns(job.id)[0].file);
+  assert.ok(long.length < 70_000);
+  assert.match(long, /cut short/);
 });

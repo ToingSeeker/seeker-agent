@@ -502,7 +502,7 @@ are not restored. Switch it off with `--no-checkpoints` or `/config checkpoints 
   read and run harmless commands, changes files only if you allowed that for the job, and never runs a risky
   command. Replies are kept in `~/.seeker/cron/output` and shown in the open session (or pushed to your phone by
   `seeker remote`). Jobs run while SEEKER is open; to run them with nothing open, have the system scheduler call
-  `seeker cron tick` every minute. `/cron` lists, pauses and removes them.
+  `seeker cron tick` every minute. `/cron` lists, pauses and removes them; so does the phone's **Schedule** tab.
 - **Several helpers at once.** The `task` tool can hand out up to 20 jobs in one call, each to a helper agent
   with a context of its own. `/config maxHelpers <n>` says how many run side by side (1 to 20, default 20);
   the others wait their turn, and the reports come back in the order the jobs were given. Approval questions
@@ -912,6 +912,12 @@ kept awake while `seeker remote` runs. Stop it with Ctrl+C.
   the place you were reading.
 - **Copying from a reply** — every block in a reply (a caption, a prompt, a command) has its own **Copy**
   at its top right: it copies that block exactly as written and says Copied for a moment.
+- **Schedule** — a tab of its own with the Mac's scheduled jobs: when each runs next, how its last run went,
+  and **Run now**, **Pause**/**Resume** and **Remove**. **New** makes a job in an open project from a prompt and
+  a rhythm (every day, weekdays, every Monday at a time, every hour, once in an hour, or typed like
+  `every 2h` / `0 9 * * *`). A job that may change files is asked about once more on the phone before it is
+  made. Under **Replies** every run's answer opens in full, with Copy on each block and on the whole reply; the
+  notification of a finished run opens it there too. Only the jobs' own saved replies can be read this way.
 - **Sending while it works** — a message sent while the agent is busy asks where it should go. *Queue next*
   keeps it on the computer (`~/.seeker/queue.json`) and runs it when the current task has completed, in the
   order sent. *Steer current task* hands it to the running task, which reads it before its next step; that

@@ -200,6 +200,10 @@ const state = {
   lastSession: stored('seeker.sessions.last', null), // the session opened last, marked in the list
   locked: false, // the app lock is up: nothing behind it is shown until Face ID or the PIN
   faceIdAvailable: null, // this phone can unlock with Face ID / Touch ID (null: not known yet)
+  // Scheduled jobs on the Mac. jobs: null until the Mac has sent them; runs: job id → its saved replies;
+  // reading: the reply this phone asked to open; making: the key of a job this phone is creating;
+  // running: job id → when this phone pressed Run now, so only it hears "nothing to report".
+  cron: { jobs: null, asked: 0, runs: new Map(), reading: null, making: null, running: new Map() },
 };
 /** A convenience kept on this phone only. Private windows may refuse storage; the app works without it. */
 function stored(key, fallback) {
@@ -382,6 +386,29 @@ function apply(event) {
     case 'models':
       if (state.picking) showModels(event);
       break;
+    case 'cron':
+      if (Array.isArray(event.jobs)) state.cron.jobs = event.jobs;
+      break;
+    case 'cron_runs':
+      if (Array.isArray(event.runs)) state.cron.runs.set(event.job, event.runs);
+      break;
+    case 'cron_read':
+      // Every phone gets it; only the one that asked for this reply opens it.
+      if (state.cron.reading?.key === `${event.job}/${event.file}` && Date.now() - state.cron.reading.at < 30_000) (state.cron.reading = null), showRun(event);
+      break;
+    case 'cron_created':
+      if (state.cron.making && event.key === state.cron.making) (state.cron.making = null), closeSheet(), toast('Scheduled.'), go({ name: 'job', id: event.job });
+      break;
+    case 'cron_done': {
+      const asked = state.cron.running.get(event.job);
+      state.cron.running.delete(event.job);
+      // Its list of replies is stale now; asked for again if it is on screen.
+      state.cron.runs.delete(event.job);
+      state.cron.runsAsked = null;
+      if (state.view.name === 'job' && state.view.id === event.job) (state.cron.runsAsked = event.job), command('cron', { action: 'runs', job: event.job }, { quiet: true });
+      if (asked && Date.now() - asked < 30 * 60_000) toast(event.error ? `${event.name} failed: ${event.error}` : event.silent ? `${event.name}: nothing to report.` : `${event.name} finished. Its reply is under Replies.`);
+      break;
+    }
     case 'pong': {
       const sent = pings.get(event.id);
       if (sent == null) break;
@@ -973,7 +1000,8 @@ function route(link) {
   const [screen, target] = (/[#&]v=([^&]+)/.exec(link)?.[1] ?? '').split(':');
   if (screen === 'session') go({ name: 'session', ws: target });
   else if (screen === 'review') go({ name: 'review', id: target, from: { name: 'approvals' } });
-  else if (['approvals', 'sessions', 'settings', 'home'].includes(screen)) go({ name: screen });
+  else if (screen === 'job' && /^[0-9a-f]{12}$/.test(target ?? '')) go({ name: 'job', id: target, from: { name: 'schedule' } });
+  else if (['approvals', 'sessions', 'schedule', 'settings', 'home'].includes(screen)) go({ name: screen });
 }
 
 const go = (view) => {
@@ -3185,6 +3213,201 @@ function sessions({ rows, count, total }) {
 }
 
 // ── settings ───────────────────────────────────────────────────────────────
+// ── scheduled jobs ─────────────────────────────────────────────────────────
+// The jobs live on the Mac (src/cron.mjs); this screen asks for them, and the Mac sends the list
+// again whenever one changes or runs.
+
+/** Asks the Mac for its jobs when none have arrived, or they have not been asked for in a while. */
+function wantJobs() {
+  if (!state.linked || !state.online) return;
+  const since = Date.now() - state.cron.asked;
+  if (since < 5000 || (state.cron.jobs && since < 60_000)) return;
+  state.cron.asked = Date.now();
+  command('cron', { action: 'list' }, { quiet: true });
+}
+
+/** A moment from the Mac, said the short way: "today 09:00", "tomorrow 09:00", "Fri 4 Dec 09:00". */
+function moment(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const clock = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const day = (offset) => {
+    const t = new Date();
+    t.setDate(t.getDate() + offset);
+    return t.toDateString();
+  };
+  if (d.toDateString() === day(0)) return `today ${clock}`;
+  if (d.toDateString() === day(1)) return `tomorrow ${clock}`;
+  if (d.toDateString() === day(-1)) return `yesterday ${clock}`;
+  return `${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} ${clock}`;
+}
+
+/** How a job stands, as a word and a tone for the end of its row. */
+function jobState(job) {
+  if (job.running || state.cron.running.has(job.id)) return ['Running', 'warning'];
+  if (job.state === 'completed') return ['Done', ''];
+  if (!job.enabled) return ['Paused', ''];
+  if (job.status === 'error') return ['Failed', 'danger'];
+  return ['On', 'success'];
+}
+
+function jobRow(job) {
+  const [word, tone] = jobState(job);
+  const next = job.enabled && job.next ? `next ${moment(job.next)}` : job.state === 'completed' ? `ran ${moment(job.last)}` : 'not running';
+  return row(job.status === 'error' ? 'alert' : job.enabled ? 'clock' : 'hourglass', job.name, word, { tone, sub: `${job.schedule} · ${next}${job.changes ? ' · may change files' : ''}`, onclick: () => go({ name: 'job', id: job.id, from: { name: 'schedule' } }) });
+}
+
+function schedule() {
+  wantJobs();
+  const up = state.linked && state.online;
+  const jobs = state.cron.jobs;
+  return [
+    header(),
+    h('div', { class: 'page-head' }, h('h1', { class: 'grow' }, 'Schedule'), h('button', { class: 'btn primary small job-new', disabled: !up, onclick: newJob }, h('span', { icon: 'plus' }), 'New')),
+    h('p', { class: 'page-sub' }, 'Tasks SEEKER does by itself on your Mac, once or on a rhythm. Each run starts fresh, and its reply comes back here.'),
+    jobs == null
+      ? h('div', { class: 'empty' }, up ? 'Asking your Mac…' : 'Your Mac is offline. The jobs show here once it is back.')
+      : jobs.length
+        ? h('div', { class: 'group' }, jobs.map(jobRow))
+        : h('div', { class: 'empty' }, h('b', {}, 'Nothing scheduled'), 'Tap New, or ask in any session in plain words: “every weekday at 9, summarise the open pull requests”.'),
+    h('p', { class: 'muted small pad' }, 'Jobs run while seeker remote is running on your Mac. A run can read files and run harmless commands; it changes files only when the job allows it.'),
+  ];
+}
+
+function jobView(job) {
+  const back = () => go(state.view.from ?? { name: 'schedule' });
+  const top = (title, sub) => h('div', { class: 'topbar' }, h('button', { class: 'back', 'aria-label': 'Back', icon: 'back', onclick: back }), h('div', { class: 'grow' }, h('div', { class: 'name line' }, title), sub && h('div', { class: 'sub line' }, sub)));
+  if (!job) {
+    wantJobs();
+    return [top('Scheduled job'), h('div', { class: 'empty' }, state.cron.jobs ? 'This job is no longer on your Mac.' : 'Asking your Mac…')];
+  }
+  const up = state.linked && state.online;
+  const runs = state.cron.runs.get(job.id);
+  if (!runs && up && state.cron.runsAsked !== job.id) {
+    state.cron.runsAsked = job.id;
+    command('cron', { action: 'runs', job: job.id }, { quiet: true });
+  }
+  const [word, tone] = jobState(job);
+  const running = word === 'Running';
+  const act = (action, done) => () => command('cron', { action, job: job.id }).then((ok) => ok && done && toast(done));
+  const run = () => {
+    state.cron.running.set(job.id, Date.now());
+    command('cron', { action: 'run', job: job.id }).then((ok) => ok || state.cron.running.delete(job.id));
+    render();
+  };
+  const remove = () => confirm(`Remove “${job.name}”? Its saved replies stay on your Mac.`) && command('cron', { action: 'remove', job: job.id }).then((ok) => ok && (toast('Removed.'), back()));
+  return [
+    top(job.name, job.schedule),
+    h(
+      'div',
+      { class: 'group' },
+      row('pulse', 'State', word, { tone, sub: job.status === 'error' && job.error ? `Last run failed: ${job.error}` : null }),
+      row('clock', 'Next run', job.enabled ? moment(job.next) : '—'),
+      row('timer', 'Last run', job.last ? moment(job.last) : 'Not yet', { sub: job.times ? `${job.runs} of ${job.times} scheduled runs` : null }),
+      row('folder', 'Runs in', null, { sub: job.folder }),
+      row(job.changes ? 'pencil' : 'eye', job.changes ? 'May change files' : 'Read-only', null, { sub: job.changes ? 'It can write and edit files and run ordinary commands in its folder. Risky commands are never run.' : 'It reads and reports; it does not change files.' }),
+      job.skills.length > 0 && row('bolt', 'Skills', job.skills.join(', ')),
+    ),
+    section('PROMPT'),
+    h('div', { class: 'job-prompt' }, h('div', { class: 'prose' }, prose(job.prompt)), copyButton(job.prompt)),
+    h(
+      'div',
+      { class: 'actions even' },
+      h('button', { class: 'btn primary', disabled: !up || running, onclick: run }, h('span', { icon: 'play' }), running ? 'Running…' : 'Run now'),
+      job.state !== 'completed' && h('button', { class: 'btn', disabled: !up, onclick: job.enabled ? act('pause', 'Paused.') : act('resume', 'Resumed.') }, job.enabled ? 'Pause' : 'Resume'),
+    ),
+    section('REPLIES', runs?.length ? h('span', { class: 'muted small' }, String(runs.length)) : null),
+    !runs
+      ? h('div', { class: 'empty' }, up ? 'Asking your Mac…' : 'Your Mac is offline.')
+      : runs.length
+        ? h('div', { class: 'group' }, runs.map((r) => row(r.ok ? 'done' : 'alert', moment(r.at), r.ok ? null : 'Failed', { tone: r.ok ? '' : 'danger', sub: ago(Date.parse(r.at)), onclick: up ? () => openRun(job, r) : null })))
+        : h('div', { class: 'empty' }, 'No replies yet. Run now to see one.'),
+    h('button', { class: 'btn quiet danger', disabled: !up, onclick: remove }, 'Remove this job'),
+  ];
+}
+
+/** Asks the Mac for one saved reply; it opens in a sheet when it arrives (see showRun). */
+function openRun(job, run) {
+  state.cron.reading = { key: `${job.id}/${run.file}`, at: Date.now(), name: job.name };
+  command('cron', { action: 'read', job: job.id, file: run.file }).then((ok) => ok && toast('Opening…'));
+}
+
+/** A saved reply: "# name", "<time> · ok|failed: …", then what the run answered. */
+function showRun({ text }) {
+  const [, title = 'Reply', status = '', body = text] = /^# (.*)\n\n(.*)\n\n([\s\S]*)$/.exec(String(text).trimEnd() + '\n') ?? [];
+  const reply = body.trim();
+  const failed = / · failed: /.test(status);
+  const when = status.split(' · ')[0];
+  sheet(
+    title,
+    h('p', { class: `muted small${failed ? ' run-failed' : ''}` }, `${moment(when)}${failed ? ` · ${status.split(' · failed: ')[1]}` : ''}`),
+    h('div', { class: 'prose job-reply' }, prose(reply)),
+    h('div', { class: 'actions even' }, h('button', { class: 'btn', onclick: async () => toast((await copyText(reply)) ? 'Copied.' : 'Could not copy. Press and hold the text instead.') }, h('span', { icon: 'copy' }), 'Copy reply'), h('button', { class: 'btn quiet', onclick: closeSheet }, 'Close')),
+  );
+  $('toast').hidden = true; // "Opening…" has been answered
+}
+
+// Ready-made rhythms for the new-job sheet; the Mac reads them (cron.mjs parseSchedule) like typed ones.
+const RHYTHMS = [
+  ['Every day', (t) => `every day at ${t}`],
+  ['Weekdays', (t) => `weekdays at ${t}`],
+  ['Every Monday', (t) => `every monday ${t}`],
+  ['Every hour', () => 'every 1h'],
+  ['Once, in 1 hour', () => 'in 1h'],
+  ['Other…', null],
+];
+
+function newJob() {
+  const projects = [...state.workspaces.values()].map((w) => w.meta).filter((m) => m.id);
+  if (!projects.length) return toast('Open a project first: a job runs in a project folder.');
+  const current = state.workspaces.get(state.lastSession)?.meta ?? projects[0];
+  const project = h('select', { class: 'field', 'aria-label': 'Project' }, projects.map((m) => h('option', { value: m.id, selected: m.id === current.id }, `${m.name} — ${m.path ?? ''}`)));
+  const name = h('input', { class: 'field', placeholder: 'Name (optional)', maxlength: '80', 'aria-label': 'Name' });
+  const prompt = h('textarea', { class: 'field job-text', rows: '5', placeholder: 'What should SEEKER do each time? It starts fresh, so say everything it needs.', 'aria-label': 'Prompt' });
+  const rhythm = h('select', { class: 'field', 'aria-label': 'How often' }, RHYTHMS.map(([label], i) => h('option', { value: String(i) }, label)));
+  const time = h('input', { class: 'field', type: 'time', value: '09:00', 'aria-label': 'At' });
+  const other = h('input', { class: 'field', hidden: true, placeholder: 'every 2h · in 30m · mon,wed 14:00 · 0 9 * * *', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-label': 'Schedule' });
+  const changes = h('input', { type: 'checkbox' });
+  const shape = () => {
+    const make = RHYTHMS[Number(rhythm.value)][1];
+    other.hidden = Boolean(make);
+    time.hidden = !make || make.length === 0;
+  };
+  rhythm.addEventListener('change', shape);
+  shape();
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Schedule');
+  const create = async (e) => {
+    e.preventDefault();
+    const make = RHYTHMS[Number(rhythm.value)][1];
+    const when = make ? make(time.value || '09:00') : other.value.trim();
+    if (!prompt.value.trim()) return prompt.focus();
+    if (!when) return other.focus();
+    // It will change files later with nobody watching: said plainly, and asked once more.
+    if (changes.checked && !confirm('This job may write and edit files and run ordinary commands in its folder, by itself, every time it runs. Risky commands are still never run. Schedule it?')) return;
+    const key = crypto.randomUUID();
+    state.cron.making = key;
+    submit.disabled = true;
+    const sent = await command('cron', { action: 'create', ws: project.value, name: name.value.trim(), prompt: prompt.value.trim(), schedule: when, changes: changes.checked, confirmed: changes.checked, key });
+    // The Mac answers with the job (cron_created) or a toast saying what was wrong; the form stays for a fix.
+    setTimeout(() => (submit.disabled = false), sent ? 1500 : 0);
+  };
+  sheet(
+    'New scheduled job',
+    h(
+      'form',
+      { class: 'job-form', onsubmit: create },
+      project,
+      name,
+      prompt,
+      h('div', { class: 'job-when' }, rhythm, time),
+      other,
+      h('label', { class: 'row check job-changes' }, h('span', { class: 'ico', icon: 'pencil' }), h('span', { class: 'grow' }, h('span', { class: 'label' }, 'May change files'), h('span', { class: 'sub' }, 'Off: it only reads and reports.')), changes),
+      h('div', { class: 'actions' }, submit),
+    ),
+  );
+}
+
 function settings() {
   const up = state.linked && state.online;
   const first = [...state.workspaces.values()][0]?.meta;
@@ -3667,6 +3890,7 @@ const NAV = [
   ['home', 'Home', 'home'],
   ['sessions', 'Sessions', 'terminal'],
   ['approvals', 'Approvals', 'shield'],
+  ['schedule', 'Schedule', 'clock'],
   ['settings', 'Settings', 'gear'],
 ];
 let queued = false;
@@ -3707,7 +3931,7 @@ function draw() {
   const listed = !paired ? null : name === 'sessions' ? sessionsNow() : name === 'home' ? homeNow() : null;
   const unchanged = listed && view.dataset.screen === screen && view.dataset.listed === listed.signature;
   view.dataset.listed = listed?.signature ?? '';
-  const content = unchanged ? null : !paired ? login() : name === 'session' ? sessionParts(ws) : name === 'review' ? review(state.approvals.find((a) => a.id === state.view.id)) : name === 'approvals' ? approvals() : name === 'sessions' ? sessions(listed) : name === 'settings' ? settings() : home(listed);
+  const content = unchanged ? null : !paired ? login() : name === 'session' ? sessionParts(ws) : name === 'review' ? review(state.approvals.find((a) => a.id === state.view.id)) : name === 'approvals' ? approvals() : name === 'sessions' ? sessions(listed) : name === 'settings' ? settings() : name === 'schedule' ? schedule() : name === 'job' ? jobView(state.cron.jobs?.find((j) => j.id === state.view.id)) : home(listed);
   const scroll = view.scrollTop;
   const grownFrom = view.scrollHeight;
   const focusedRow = view.contains(document.activeElement) ? document.activeElement.dataset.ws : null;
@@ -3782,7 +4006,7 @@ function draw() {
   }
 
   const nav = $('nav');
-  nav.hidden = !paired || name === 'session' || name === 'review';
+  nav.hidden = !paired || name === 'session' || name === 'review' || name === 'job';
   // What waits for the user, on the dock too: the same counts as the app's icon, for a phone that cannot badge it.
   const unread = [...state.workspaces.values()].filter((w) => !w.meta.terminal && w.meta.unread).length;
   const waiting = { approvals: [state.approvals.length, 'waiting'], sessions: [unread, 'ended, not opened yet'] };

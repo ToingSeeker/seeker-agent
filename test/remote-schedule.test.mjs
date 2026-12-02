@@ -1,0 +1,201 @@
+// The Schedule screen on the phone: the Mac's scheduled jobs listed, paused, run and read from there,
+// a job that may change files created only once the phone has confirmed it, and nothing but the jobs'
+// own saved replies readable through it.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { createRelay } from '../remote-server/server.mjs';
+import { Agent } from '../src/agent.mjs';
+import { DEFAULTS } from '../src/config.mjs';
+import { Permissions } from '../src/permissions.mjs';
+import { createProvider } from '../src/providers.mjs';
+import { CRON_DIR, readJobs, recordRun } from '../src/cron.mjs';
+import { RemoteDaemon, deriveKeys, seal, unseal } from '../src/remote.mjs';
+
+const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)));
+const until = async (check, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const value = check();
+    if (value) return value;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error('timed out waiting');
+};
+
+test('remote: the phone lists, creates, pauses, runs and reads scheduled jobs', async (t) => {
+  fs.rmSync(CRON_DIR, { recursive: true, force: true });
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-schedule-'));
+  const secret = 'a-long-secret-for-the-schedule-screen-test';
+  const relay = createRelay({ authHash: deriveKeys(secret).authHash });
+  const url = await listen(relay);
+  const config = { ...DEFAULTS, host: 'http://127.0.0.1:9', remote: { url, secret } };
+  const build = async (cwd, ui, asker) => ({
+    agent: new Agent({ config, ui, permissions: new Permissions({ mode: 'ask', cwd, ask: asker }), provider: createProvider('ollama', config), info: { tools: true, thinking: false, context: null }, cwd }),
+    session: { save() {}, startNew() {} },
+  });
+  // "Run now" without a model: the run is recorded the way a real one is, and held until released.
+  let release;
+  const ran = [];
+  const cronRun = async (id) => {
+    ran.push(id);
+    await new Promise((r) => (release = r));
+    const job = readJobs().find((j) => j.id === id);
+    const file = recordRun(job, { reply: 'Two pull requests are open.' });
+    return { job, reply: 'Two pull requests are open.', error: null, silent: false, file };
+  };
+  const daemon = new RemoteDaemon({ config, folders: [folder], build, remember: false, link: null, cronRun });
+  const notified = [];
+  daemon.notify = async (payload, kind) => (notified.push({ payload, kind }), 1);
+  const running = daemon.start();
+  t.after(async () => {
+    await daemon.stop();
+    await running;
+    relay.close();
+    relay.closeAllConnections();
+  });
+
+  const { token, key } = deriveKeys(secret);
+  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const events = [];
+  const abort = new AbortController();
+  t.after(() => abort.abort());
+  const res = await fetch(`${url}/api/stream?since=0`, { headers, signal: abort.signal });
+  (async () => {
+    let buffer = '';
+    const decoder = new TextDecoder();
+    try {
+      for await (const chunk of res.body) {
+        buffer += decoder.decode(chunk, { stream: true });
+        let end;
+        while ((end = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          const data = /^data: (.*)$/m.exec(block)?.[1];
+          if (/^event: entry$/m.test(block) && data) events.push(unseal(key, JSON.parse(data).c));
+        }
+      }
+    } catch {}
+  })();
+  let n = 0;
+  const send = (fields) => fetch(`${url}/api/command`, { method: 'POST', headers, body: JSON.stringify({ c: seal(key, { id: `s${++n}`, at: Date.now(), type: 'cron', ...fields }) }) });
+  const snapshot = await until(() => events.findLast((e) => e.t === 'snapshot' && e.workspaces.length === 1));
+  const ws = snapshot.workspaces[0].id;
+  const after = (from, pick) => until(() => events.slice(from).find(pick));
+  const toastAfter = (from) => after(from, (e) => e.t === 'toast');
+
+  // Nothing yet.
+  let from = events.length;
+  await send({ action: 'list' });
+  assert.deepEqual((await after(from, (e) => e.t === 'cron')).jobs, []);
+
+  // A job that may change files is refused until the phone says its user confirmed it.
+  from = events.length;
+  await send({ action: 'create', ws, prompt: 'tidy the repo', schedule: 'every day at 9am', changes: true, key: 'k1' });
+  assert.match((await toastAfter(from)).text, /confirmed on the phone/);
+  assert.equal(readJobs().length, 0);
+
+  // A schedule the Mac cannot read comes back as a toast, and makes nothing.
+  from = events.length;
+  await send({ action: 'create', ws, prompt: 'report', schedule: 'whenever', key: 'k2' });
+  assert.match((await toastAfter(from)).text, /not understood/);
+  // So does a project that is not open.
+  from = events.length;
+  await send({ action: 'create', ws: 'nope', prompt: 'report', schedule: 'every 1h', key: 'k3' });
+  assert.match((await toastAfter(from)).text, /open project/);
+  assert.equal(readJobs().length, 0);
+
+  // Read-only, and then a confirmed one that may change files: both are made, in the project's folder.
+  from = events.length;
+  await send({ action: 'create', ws, name: 'PRs', prompt: 'summarise the open pull requests', schedule: 'weekdays at 09:00', key: 'k4' });
+  const made = await after(from, (e) => e.t === 'cron_created');
+  assert.equal(made.key, 'k4');
+  from = events.length;
+  await send({ action: 'create', ws, prompt: 'tidy the repo', schedule: 'every 2h', changes: true, confirmed: true, key: 'k5' });
+  await after(from, (e) => e.t === 'cron_created');
+  const jobs = readJobs();
+  assert.deepEqual(jobs.map((j) => [j.name, j.workdir, j.allow_changes, j.schedule.kind]), [['PRs', folder, false, 'cron'], ['tidy the repo', folder, true, 'interval']]);
+  const listed = events.findLast((e) => e.t === 'cron').jobs;
+  assert.equal(listed.length, 2);
+  assert.equal(listed[0].id, made.job);
+  assert.equal(listed[0].schedule, 'weekdays at 09:00');
+  assert.equal(listed[1].changes, true);
+
+  // Pause and resume.
+  from = events.length;
+  await send({ action: 'pause', job: made.job });
+  assert.equal((await after(from, (e) => e.t === 'cron')).jobs[0].enabled, false);
+  from = events.length;
+  await send({ action: 'resume', job: made.job });
+  assert.equal((await after(from, (e) => e.t === 'cron')).jobs[0].enabled, true);
+
+  // Run now: shown as running, not started twice, and when done its reply is listed and can be read.
+  from = events.length;
+  await send({ action: 'run', job: made.job });
+  assert.equal((await after(from, (e) => e.t === 'cron' && e.jobs[0].running)).jobs[0].running, true);
+  await until(() => ran.length === 1);
+  from = events.length;
+  await send({ action: 'run', job: made.job });
+  assert.match((await toastAfter(from)).text, /already running/);
+  assert.equal(ran.length, 1);
+  from = events.length;
+  release();
+  const done = await after(from, (e) => e.t === 'cron_done');
+  assert.equal(done.job, made.job);
+  assert.equal(done.error, null);
+  assert.equal((await after(from, (e) => e.t === 'cron' && !e.jobs[0].running)).jobs[0].running, false);
+  assert.deepEqual(notified.at(-1), { payload: { title: 'Scheduled: PRs', body: 'Two pull requests are open.', url: `/#v=job:${made.job}`, tag: `cron-${made.job}` }, kind: 'done' });
+
+  from = events.length;
+  await send({ action: 'runs', job: made.job });
+  const runs = (await after(from, (e) => e.t === 'cron_runs')).runs;
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].file, done.file);
+  from = events.length;
+  await send({ action: 'read', job: made.job, file: done.file });
+  assert.match((await after(from, (e) => e.t === 'cron_read')).text, /Two pull requests are open\./);
+
+  // Only saved replies can be read: no path, no other file of the cron folder, no file elsewhere.
+  for (const [job, file] of [[made.job, '../../jobs.json'], ['..', 'jobs.json'], [made.job, '/etc/hosts'], [`${made.job}/../..`, 'config.json']]) {
+    from = events.length;
+    await send({ action: 'read', job, file });
+    assert.match((await toastAfter(from)).text, /no longer on the Mac/, `${job} ${file}`);
+  }
+  assert.equal(events.filter((e) => e.t === 'cron_read').length, 1);
+
+  // A failed run is reported as an error, under the kind of notification a phone chooses for errors.
+  await daemon.cronDone({ job: jobs[1], reply: '', error: 'its folder is gone', silent: false, file: null });
+  assert.equal(notified.at(-1).kind, 'error');
+  assert.match(notified.at(-1).payload.body, /Failed: its folder is gone/);
+  // One with nothing to say updates the list but sends no notification.
+  const before = notified.length;
+  await daemon.cronDone({ job: jobs[1], reply: '[SILENT]', error: null, silent: true, file: null });
+  assert.equal(notified.length, before);
+
+  // Removing it.
+  from = events.length;
+  await send({ action: 'remove', job: made.job });
+  // (Lists sent by the cronDone calls above may still be arriving: wait for the one without it.)
+  await after(from, (e) => e.t === 'cron' && e.jobs.length === 1);
+  assert.deepEqual(readJobs().map((j) => j.id), [jobs[1].id]);
+  from = events.length;
+  await send({ action: 'pause', job: made.job });
+  assert.match((await toastAfter(from)).text, /no longer on the Mac/);
+});
+
+test('phone app: the Schedule tab, its link from a notification, and a job that may change files asked about first', () => {
+  const app = fs.readFileSync(new URL('../remote-server/public/app.js', import.meta.url), 'utf8');
+  const fn = (name) => app.slice(app.indexOf(`function ${name}(`), app.indexOf('\n}\n', app.indexOf(`function ${name}(`)));
+  assert.match(app, /\['schedule', 'Schedule', 'clock'\]/, 'a tab on the dock');
+  assert.match(fn('route'), /screen === 'job' && \/\^\[0-9a-f\]\{12\}\$\/\.test\(target/, 'the notification opens the job, and only a real job id');
+  const create = fn('newJob');
+  // The confirmation comes first, and `confirmed` is only ever what was ticked and then agreed to.
+  assert.match(create, /if \(changes\.checked && !confirm\([^]*\)\) return;[^]*command\('cron', \{ action: 'create'/);
+  assert.match(create, /changes: changes\.checked, confirmed: changes\.checked/);
+  // Replies replayed from the relay's log open nothing: only the one this phone just asked for.
+  assert.match(app, /case 'cron_read':\s*\n[^\n]*\n\s*if \(state\.cron\.reading\?\.key === `\$\{event\.job\}\/\$\{event\.file\}` && Date\.now\(\) - state\.cron\.reading\.at < 30_000\)/);
+  assert.match(app, /case 'cron_created':\s*\n\s*if \(state\.cron\.making && event\.key === state\.cron\.making\)/);
+  assert.match(fs.readFileSync(new URL('../remote-server/public/style.css', import.meta.url), 'utf8'), /#nav \{[^}]*repeat\(5, minmax\(0, 1fr\)\)/, 'five tabs fit');
+});
