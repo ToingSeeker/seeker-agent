@@ -4584,10 +4584,10 @@ pre {
   display: none;
 }
 /* The screens under the dock leave room for it, so the last item scrolls clear of it. */
-#view:is(.screen-home, .screen-sessions, .screen-approvals, .screen-settings) {
+#view:is(.screen-home, .screen-sessions, .screen-approvals, .screen-schedule, .screen-settings) {
   padding-bottom: var(--sk-dock-room);
 }
-.keyboard #view:is(.screen-home, .screen-sessions, .screen-approvals, .screen-settings) {
+.keyboard #view:is(.screen-home, .screen-sessions, .screen-approvals, .screen-schedule, .screen-settings) {
   padding-bottom: 24px;
 }
 @media (max-width: 350px) {
