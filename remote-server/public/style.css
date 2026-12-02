@@ -7008,11 +7008,16 @@ button.hero-bot:focus-visible {
 .run-failed {
   color: var(--sk-danger);
 }
+/* A field is a pill; a box of several lines is not, or its corners eat the text. */
 .job-form .job-text {
+  display: block;
   min-height: 120px;
+  padding: 14px 16px;
+  border-radius: var(--sk-radius-lg);
   resize: vertical;
   font: inherit;
   font-size: 16px;
+  line-height: 1.45;
 }
 .job-when {
   display: flex;
