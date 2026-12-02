@@ -197,5 +197,5 @@ test('phone app: the Schedule tab, its link from a notification, and a job that 
   // Replies replayed from the relay's log open nothing: only the one this phone just asked for.
   assert.match(app, /case 'cron_read':\s*\n[^\n]*\n\s*if \(state\.cron\.reading\?\.key === `\$\{event\.job\}\/\$\{event\.file\}` && Date\.now\(\) - state\.cron\.reading\.at < 30_000\)/);
   assert.match(app, /case 'cron_created':\s*\n\s*if \(state\.cron\.making && event\.key === state\.cron\.making\)/);
-  assert.match(fs.readFileSync(new URL('../remote-server/public/style.css', import.meta.url), 'utf8'), /#nav \{[^}]*repeat\(5, minmax\(0, 1fr\)\)/, 'five tabs fit');
+  assert.equal((app.match(/^const NAV = \[([^\]]|\][^;])*\];/m)?.[0].match(/^  \['/gm) ?? []).length, 5, 'five tabs on the dock');
 });

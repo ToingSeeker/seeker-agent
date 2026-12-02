@@ -341,6 +341,11 @@ test('the phone app navigates with a floating glass dock, and its lists are sepa
   assert.match(css, /--sk-dock-room: calc\(var\(--nav-h\) \+ 14px \+ var\(--sk-dock-gap\) \+ 16px\);/);
   assert.match(dock, /border-radius: var\(--sk-radius-pill\);/);
   assert.ok(!/border-top/.test(dock), 'no rule across the screen');
+  // Only as wide as its tabs, centred; the open tab is solid amber with its word, the others an icon whose word stays for screen readers.
+  assert.match(dock, /width: max-content;/);
+  assert.match(css, /#nav button:not\(\.active\) \.label \{[^}]*clip-path: inset\(50%\);/);
+  assert.ok(!/#nav button:not\(\.active\) \.label \{[^}]*display: none/.test(css), 'the word is hidden from sight, not from screen readers');
+  assert.match(css, /#nav button\.active \{\s*border-color: [^;]+;\s*background: linear-gradient\(180deg, var\(--sk-amber-bright\)/);
   // Every screen under it leaves room, so the last item scrolls clear; with the keyboard up the dock steps aside.
   assert.match(css, /#view:is\(\.screen-home, \.screen-sessions, \.screen-approvals, \.screen-settings\) \{\s*padding-bottom: var\(--sk-dock-room\);/);
   assert.match(css, /\.keyboard #nav \{\s*display: none;/);
