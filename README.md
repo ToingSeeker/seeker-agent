@@ -533,6 +533,9 @@ are not restored. Switch it off with `--no-checkpoints` or `/config checkpoints 
   `☑ 4/17`. The list is plain markdown in `~/.seeker/checklists/`, outside the project, so it never ends up in
   a repository; `/checklist path` says where, and you may edit it by hand. Both engines use it: with Claude
   Code it comes in as `mcp__seeker__checklist`.
+  On the phone, a session's **Checklist** tab shows the same list with its progress: tap a box to tick an
+  item off (or open it again), tap the item for its proof and to start, reopen or remove it, and add items or
+  start a checklist from there. It follows the file, so a tick made by SEEKER or in the terminal shows up.
 - **`/swarm <goal>`: big work by a team, step by step.** SEEKER turns plan mode on, looks around and proposes
   the work as tasks for the board, how many workers, and whether they use worktrees; nothing is changed.
   `/swarm go` (or `/plan go`) approves it: the tasks go on the board, the workers do them, then one reviewer
@@ -1041,7 +1044,7 @@ plain Node.
 | `src/ollama.mjs`, `src/http.mjs` | Ollama streaming client and basic HTTP |
 | `src/mcp.mjs` | MCP servers: extra tools named `mcp__<server>__<tool>` |
 | `src/skills.mjs` | skill discovery and loading |
-| `src/checklist.mjs` | the project checklist: its markdown file in `~/.seeker/checklists/`, the `checklist` tool and `/checklist` |
+| `src/checklist.mjs` | the project checklist: its markdown file in `~/.seeker/checklists/`, the `checklist` tool, `/checklist` and the phone's Checklist tab |
 | `src/memory.mjs`, `src/review.mjs` | the stores SEEKER writes itself, the scan that keeps instructions and secrets out, the look back after a reply |
 | `src/skill-manage.mjs` | skills SEEKER writes and patches, how often each is used, the curator |
 | `src/session-search.mjs` | searching and reading earlier conversations |

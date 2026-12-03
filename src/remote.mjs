@@ -12,6 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { addItems, checklistCount, checklistStamp, checklistView, loadChecklist, removeItem, setStatus, updateChecklist } from './checklist.mjs';
 import { PHONE_FILES, isSlashCommand, runPhoneCommand } from './commands.mjs';
 import { HOME_DIR, SETTINGS, VERSION, saveConfig, saveProviderConfig } from './config.mjs';
 import { cardThumb, fullImage, kilobytes, previewOf, receivedImages } from './images.mjs';
@@ -413,6 +414,8 @@ export class Workspace {
       limit: agent.contextLimit(),
       vision: Boolean(agent.caps.vision || agent.provider.ownTools),
       progress: todos.length ? { done, total: todos.length, current } : null,
+      // The project checklist's count and version: the phone's Checklist tab asks for the list when it changes.
+      checklist: checklistCount(this.cwd),
       // The helpers at work for this message, each with a stop of its own (src/crew.mjs).
       crew: crewMeta(agent),
       // An orchestration planned, running or finished (/orch): the phone's dashboard card.
@@ -740,6 +743,12 @@ class LinkedWorkspace {
 
   meta() {
     return this.last;
+  }
+
+  /** The terminal's folder, from the path it reported (written with ~ for the home folder). */
+  get cwd() {
+    const shown = String(this.last.path ?? '');
+    return shown === '~' || shown.startsWith('~/') ? path.join(os.homedir(), shown.slice(1)) : shown;
   }
 
   /** Applies an event the terminal sent to the copy kept here. */
@@ -1646,6 +1655,65 @@ export class RemoteDaemon {
     return this.notify({ title: `Scheduled: ${result.job.name}`, body: brief(result.error ? `Failed: ${result.error}` : result.reply), url: `/#v=job:${result.job.id}`, tag: `cron-${result.job.id}` }, result.error ? 'error' : 'done');
   }
 
+  // ── the project checklist (checklist.mjs), seen and ticked from the phone ──
+
+  /**
+   * What the phone asks of a project's checklist: show it, start one, add an item, move one to
+   * open, doing or done, or remove one (named by `item`: `id` is the command's own, for the replay guard).
+ * A tick on the phone is the user's own, so it needs no proof.
+   * The answer is always the whole list again, with the file's version for the phone to compare.
+   */
+  #checklist(command, workspace) {
+    if (!workspace?.cwd || !path.isAbsolute(workspace.cwd)) throw new Error('That project is no longer open.');
+    const { cwd } = workspace;
+    const action = String(command.action ?? 'show');
+    const none = () => new Error('This project has no checklist yet.');
+    let said = '';
+    switch (action) {
+      case 'show':
+        break;
+      case 'create':
+        updateChecklist(cwd, (existing) => {
+          if (existing?.sections.some((s) => s.entries.some((e) => 'status' in e))) throw new Error('This project already has a checklist.');
+          const list = { title: String(command.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) || 'Checklist', sections: [] };
+          const lines = String(command.text ?? '').split('\n').filter((l) => l.trim());
+          if (lines.length) addItems(list, '', lines);
+          return { list };
+        });
+        said = 'started the checklist';
+        break;
+      case 'add':
+        updateChecklist(cwd, (list) => {
+          if (!list) throw none();
+          const added = addItems(list, String(command.section ?? ''), String(command.text ?? '').split('\n').filter((l) => l.trim()));
+          said = `added ${added.map((i) => i.id).join(', ')}`;
+          return { list };
+        });
+        break;
+      case 'set':
+        updateChecklist(cwd, (list) => {
+          if (!list) throw none();
+          const item = setStatus(list, command.item, String(command.status ?? ''), { by: 'user' });
+          said = `${item.id} ${item.status}`;
+          return { list };
+        });
+        break;
+      case 'remove':
+        updateChecklist(cwd, (list) => {
+          if (!list) throw none();
+          said = `removed ${removeItem(list, command.item).id}`;
+          return { list };
+        });
+        break;
+      default:
+        return;
+    }
+    if (said) this.log(`${workspace.name}: checklist · ${said}`);
+    this.send({ t: 'checklist', ws: workspace.id, list: checklistView(loadChecklist(cwd), checklistStamp(cwd)) });
+    // The count beside the project follows at once; a terminal's own reports catch up on its next step.
+    if (said && !workspace.linked) this.send({ t: 'ws', ws: workspace.meta() });
+  }
+
   // ── from the phone ──
   async #command(sealed) {
     let command;
@@ -1757,6 +1825,8 @@ export class RemoteDaemon {
           return this.send({ t: 'providers', list: this.#providerList(own(workspace)) });
         case 'cron':
           return await this.#cron(command, workspace);
+        case 'checklist':
+          return this.#checklist(command, workspace);
         case 'models': {
           const provider = createProvider(String(command.provider), this.config);
           const models = await provider.listModels();

@@ -7054,3 +7054,93 @@ button.hero-bot:focus-visible {
   margin-top: 10px;
   padding-left: 2px;
 }
+
+/* ── Checklist: the project's deliverables, a session tab ───────────────── */
+.cl-head {
+  margin-bottom: 4px;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--sk-border);
+  border-radius: var(--sk-radius-lg);
+  background: var(--sk-surface);
+}
+.cl-title {
+  font-weight: 650;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.cl-count {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--sk-text-secondary);
+}
+.cl-count b {
+  color: var(--sk-text-primary);
+  font-weight: 650;
+}
+.cl-head .track {
+  height: 4px;
+  margin-top: 10px;
+}
+.cl-now {
+  margin-top: 8px;
+}
+.cl-item {
+  gap: 4px;
+  padding: 0 12px 0 4px;
+}
+/* The box is 22px to see and 44px to tap. */
+.cl-box {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.cl-box::before {
+  content: '';
+  grid-area: 1 / 1;
+  width: 20px;
+  height: 20px;
+  border: 1.6px solid var(--sk-text-muted);
+  border-radius: 6px;
+}
+.cl-box > span {
+  grid-area: 1 / 1;
+  width: 16px;
+  height: 16px;
+  color: var(--sk-bg);
+}
+.cl-item.done .cl-box::before {
+  border-color: var(--sk-success);
+  background: var(--sk-success);
+}
+.cl-item.doing .cl-box::before {
+  border-color: var(--sk-amber);
+  background: linear-gradient(90deg, var(--sk-amber) 0 50%, transparent 50%);
+}
+.cl-text {
+  min-width: 0;
+  min-height: 48px;
+  justify-content: center;
+  padding: 9px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.cl-item.done .cl-text .label {
+  color: var(--sk-text-secondary);
+  text-decoration: line-through;
+  text-decoration-color: var(--sk-text-muted);
+}
+.cl-item.doing .cl-text .sub {
+  color: var(--sk-amber);
+}
+.cl-group + .btn,
+.cl-head + .btn {
+  margin-top: 14px;
+}
