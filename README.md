@@ -524,6 +524,15 @@ are not restored. Switch it off with `--no-checkpoints` or `/config checkpoints 
   each and what came of them; the board lasts for the conversation and `/clear` empties it. Workers can also
   take `isolation: "worktree"`, but each then has its own copy: a task sees the *results* of the tasks before
   it, not their files.
+- **A checklist that lasts across sessions.** Each project can have one checklist of deliverables in
+  sections, with a percentage, for work that takes more than one conversation (a master tracker, not the plan
+  of the task in hand). Ask SEEKER to make one from a plan, or start it yourself with `/checklist new <title>`
+  and `/checklist add [<section> |] <item>`. SEEKER marks the item it begins and ticks it off when it is
+  finished, and its tick must carry proof (the test that passed, the commit, the PR), which is shown next to
+  the item. Your own tick (`/checklist done <id>`, `undo <id>`, `rm <id>`) needs none. The status row shows
+  `☑ 4/17`. The list is plain markdown in `~/.seeker/checklists/`, outside the project, so it never ends up in
+  a repository; `/checklist path` says where, and you may edit it by hand. Both engines use it: with Claude
+  Code it comes in as `mcp__seeker__checklist`.
 - **`/swarm <goal>`: big work by a team, step by step.** SEEKER turns plan mode on, looks around and proposes
   the work as tasks for the board, how many workers, and whether they use worktrees; nothing is changed.
   `/swarm go` (or `/plan go`) approves it: the tasks go on the board, the workers do them, then one reviewer
@@ -1024,7 +1033,7 @@ plain Node.
 | --- | --- |
 | `src/cli.mjs` | arguments, startup, interactive loop |
 | `src/agent.mjs` | the agent loop: model → tool → result → model, plus context compaction |
-| `src/tools.mjs` | `read_file` `write_file` `edit_file` `bash` (also in the background) `process_output` `process_stop` `glob` `grep` `list_dir` `web_fetch` `web_search` `ask_user` `task` `skill` `memory` `session_search` `skill_manage` `cronjob_manage` `todo_write` |
+| `src/tools.mjs` | `read_file` `write_file` `edit_file` `bash` (also in the background) `process_output` `process_stop` `glob` `grep` `list_dir` `web_fetch` `web_search` `ask_user` `task` `skill` `memory` `session_search` `skill_manage` `cronjob_manage` `todo_write` `checklist` |
 | `src/permissions.mjs` | what runs freely and what asks first |
 | `src/prompt.mjs` | system prompt, project instructions, memory and skill sections |
 | `src/providers.mjs` | provider list and adapters: Ollama, OpenAI-compatible, Anthropic (SDK) |
@@ -1032,6 +1041,7 @@ plain Node.
 | `src/ollama.mjs`, `src/http.mjs` | Ollama streaming client and basic HTTP |
 | `src/mcp.mjs` | MCP servers: extra tools named `mcp__<server>__<tool>` |
 | `src/skills.mjs` | skill discovery and loading |
+| `src/checklist.mjs` | the project checklist: its markdown file in `~/.seeker/checklists/`, the `checklist` tool and `/checklist` |
 | `src/memory.mjs`, `src/review.mjs` | the stores SEEKER writes itself, the scan that keeps instructions and secrets out, the look back after a reply |
 | `src/skill-manage.mjs` | skills SEEKER writes and patches, how often each is used, the curator |
 | `src/session-search.mjs` | searching and reading earlier conversations |

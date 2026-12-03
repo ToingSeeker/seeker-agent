@@ -14,10 +14,15 @@
 // judges read-only), so the approval question alone does not see them. A PreToolUse hook sees
 // every call: SEEKER's own key files are refused there, and other secret files (src/secrets.mjs)
 // turn the call into a question, which reaches SEEKER's prompt like any other.
+//
+// SEEKER tools Claude Code has no counterpart for (the project checklist) are added as an in-process
+// MCP server, seekerToolServer, and allowed without asking: they change only SEEKER's own files.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CHECKLIST_DESCRIPTION, CHECKLIST_PARAMETERS, runChecklist } from './checklist.mjs';
+import { VERSION } from './config.mjs';
 import { SEEKER_SECRET } from './permissions.mjs';
 import { secretInCommand, secretKind } from './secrets.mjs';
 
@@ -33,6 +38,32 @@ const MODELS = [
   { name: 'sonnet', title: 'latest Sonnet' },
   { name: 'haiku', title: 'fastest' },
 ];
+
+// SEEKER's own tools handed to Claude Code as an in-process MCP server: it sees them as mcp__seeker__<name>.
+const SEEKER_SERVER = 'seeker';
+const SEEKER_TOOLS = [{ name: 'checklist', description: CHECKLIST_DESCRIPTION, inputSchema: CHECKLIST_PARAMETERS, run: runChecklist }];
+export const OWN_TOOL_NAMES = new Set(SEEKER_TOOLS.map((t) => `mcp__${SEEKER_SERVER}__${t.name}`));
+
+/**
+ * A fresh MCP server (one per query: a server connects once) with SEEKER's tools for the folder `cwd`.
+ * The low-level handlers take the tools' JSON schemas as they are, so no schema library is needed.
+ */
+export async function seekerToolServer(cwd) {
+  const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
+  const { CallToolRequestSchema, ListToolsRequestSchema } = await import('@modelcontextprotocol/sdk/types.js');
+  const server = new McpServer({ name: SEEKER_SERVER, version: VERSION }, { capabilities: { tools: {} } });
+  server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: SEEKER_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) }));
+  server.server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+    const tool = SEEKER_TOOLS.find((t) => t.name === params.name);
+    if (!tool) return { content: [{ type: 'text', text: `There is no tool "${params.name}".` }], isError: true };
+    try {
+      return { content: [{ type: 'text', text: tool.run(params.arguments ?? {}, cwd).output }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: err.message }], isError: true };
+    }
+  });
+  return { type: 'sdk', name: SEEKER_SERVER, instance: server };
+}
 
 /** Text of a tool result, which arrives as a string or as content blocks. */
 function resultText(content) {
@@ -217,12 +248,17 @@ export function claudeCodeProvider(def, config, deps = {}) {
       },
       // Called before anything that needs approval; the answer comes from SEEKER's prompt.
       canUseTool: async (name, input, info) => {
+        // SEEKER's own tools change only SEEKER's files, so they are not asked about. (Allowing them through
+        // allowedTools instead makes the SDK print a warning over the screen.)
+        if (OWN_TOOL_NAMES.has(name)) return { behavior: 'allow', updatedInput: input };
         const verdict = hooks.permission
           ? await hooks.permission({ id: info.toolUseID, name, input })
           : { ok: false, reason: 'Permission denied: nobody is available to approve this action.' };
         return verdict.ok ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: verdict.reason };
       },
     };
+    // SEEKER's own tools Claude Code does not have, served in-process (allowed in canUseTool above).
+    options.mcpServers = { [SEEKER_SERVER]: await seekerToolServer(cwd) };
     if (model && model !== 'default') options.model = model;
     if (continues) options.resume = session.id;
 

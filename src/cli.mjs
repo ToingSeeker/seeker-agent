@@ -8,6 +8,7 @@ import { RemoteDaemon, Workspace, processGone, remoteCredentials, stayAwake } fr
 import { saveImages, startsWithFile } from './images.mjs';
 import { TerminalLink, teeUi, terminalId } from './link.mjs';
 import { VERSION, loadConfig, normalizeHost, saveConfig } from './config.mjs';
+import { checklistCount } from './checklist.mjs';
 import { Terminal } from './input.mjs';
 import { isConnectionRefused, version } from './ollama.mjs';
 import { createProvider } from './providers.mjs';
@@ -536,6 +537,7 @@ export async function main(argv) {
         yolo: permissions.mode === 'auto',
         full: permissions.mode === 'full',
         plan: permissions.planning,
+        checklist: checklistCount(agent.cwd),
       }),
   });
   ui.attach(screen);

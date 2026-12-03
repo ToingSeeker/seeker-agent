@@ -7,6 +7,7 @@ import { MEMORY_GUIDANCE, SESSION_SEARCH_GUIDANCE, memoryBlocks } from './memory
 import { BUNDLED_SKILLS_DIR } from './skills.mjs';
 import { agentsSection } from './agents.mjs';
 import { describeBackend } from './backend.mjs';
+import { checklistCount } from './checklist.mjs';
 
 export { projectSlug };
 
@@ -123,6 +124,13 @@ function backendLine(backend) {
     : `\n- bash runs in ${where}. It has only the tools of that image; install what you need with the image's package manager (not kept for the next command unless it lands in the project).`;
 }
 
+/** How to use the project checklist, plus where this project's stands when it has one. */
+function checklistGuidance(cwd) {
+  const count = checklistCount(cwd);
+  const now = count ? ` This project has one: ${count.done} of ${count.total} items done; "show" it before you work on something it lists.` : '';
+  return `- The checklist tool keeps this project's deliverables across sessions. When you begin an item on it, "start" it; when it is finished and checked, mark it "done" with the proof (the test run, commit or PR). Create one only when the user asks for a checklist or a plan to track.${now}`;
+}
+
 const IN_DAEMON = 'You run inside `seeker remote`, the process on this Mac that the user\'s phone talks to. Never stop, kill or restart it (no kill, pkill or killall of seeker or node, no "restart seeker remote"): that ends you halfway through the task and nothing starts it again. When it needs a restart (after an update, say), finish your work and tell the user to send /restart from the phone app.';
 
 export function buildSystemPrompt({ cwd, model, skills = [], skillDirs = [], agents = [], provider = { label: 'Ollama', local: true }, contextLimit = 32_768, backend = null, remote = false }) {
@@ -140,7 +148,8 @@ export function buildSystemPrompt({ cwd, model, skills = [], skillDirs = [], age
       `You are running as the engine of SEEKER, the user's terminal coding agent. The user sees your replies and your tool activity in SEEKER's interface, and approves edits and commands there.
 - Reply in the language the user writes in (Indonesian in, Indonesian out).
 - Be concise: lead with the answer or the result, and report honestly what you verified and what you did not.
-- Do not commit, push or delete files unless the user asked for exactly that.${remote ? `\n- ${IN_DAEMON}` : ''}`,
+- Do not commit, push or delete files unless the user asked for exactly that.
+${checklistGuidance(cwd)}${remote ? `\n- ${IN_DAEMON}` : ''}`,
       ...instructions.map(({ file, text }) => `# Project instructions (${file})\nThe user wrote these; follow them.\n\n${text}`),
       ...(own ? [`# What you know from earlier sessions\n${own.text}`] : []),
       ...(memory ? [memory.text] : []),
@@ -159,6 +168,7 @@ export function buildSystemPrompt({ cwd, model, skills = [], skillDirs = [], age
 - Match the conventions of the code around your change (naming, formatting, libraries already in use). Do not add dependencies without asking.
 - After changing code, verify it when you can: run the tests, the build, or the script. Report honestly what passed and what failed — never claim something works if you did not run it.
 - For work with three or more steps, keep a plan with todo_write and update it as you go.
+${checklistGuidance(cwd)}
 - Keep going until the task is finished. Stop to ask only when a decision truly belongs to the user.
 - If a tool call fails, read the error, fix the cause and try a different approach. Do not repeat the same failing call.
 - Do not delete files, rewrite git history, commit or push unless the user asked for exactly that.
