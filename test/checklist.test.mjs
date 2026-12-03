@@ -158,7 +158,7 @@ test('/checklist: new, add into sections, tick, undo, remove, and the status cou
   assert.match(await run('/checklist frobnicate'), /\/checklist · new <title>/);
 
   await run('/checklist done 3');
-  assert.deepEqual(checklistCount(cwd, 10_000), { done: 1, total: 2 });
+  assert.deepEqual(checklistCount(cwd, 10_000), { done: 1, total: 2, stamp: fs.statSync(checklistFile(cwd)).mtimeMs });
   assert.match(fs.readFileSync(checklistFile(cwd), 'utf8'), /^# Flow Studio\n\n## Foundation\n- \[ \] Repository discovery <!-- \{"id":"1"\} -->\n\n## Phase 1 — MVP\n- \[x\] My Flows dashboard <!-- \{"id":"3","at":"[^"]+","by":"user"\} -->\n$/);
 });
 

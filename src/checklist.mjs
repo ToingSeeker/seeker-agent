@@ -211,9 +211,38 @@ export function updateChecklist(cwd, change) {
   return result;
 }
 
+/**
+ * The list as the phone's Checklist tab draws it: sections of items, each with its id, text, status and,
+ * once done, when, by whom and the proof. Notes under a heading stay on the Mac. `stamp` names this
+ * version of the file, so the phone knows when to ask again.
+ */
+export function checklistView(list, stamp = null) {
+  if (!list) return null;
+  const { done, total, percent } = progressOf(list);
+  return {
+    title: list.title || 'Checklist',
+    done,
+    total,
+    percent,
+    stamp,
+    sections: list.sections
+      .map((s) => ({ title: s.title, items: s.entries.filter(isItem).map(({ id, text, status, at, by, proof }) => ({ id, text, status, ...(at ? { at } : {}), ...(by ? { by } : {}), ...(proof ? { proof } : {}) })) }))
+      .filter((s) => s.items.length || s.title),
+  };
+}
+
+/** When the checklist file last changed (ms), or null when there is none: the phone's `stamp`. */
+export function checklistStamp(cwd) {
+  try {
+    return fs.statSync(checklistFile(cwd)).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
 // The status row asks at every paint; the file is read again only when it changed, at most every 2 s.
 const cached = new Map();
-/** { done, total } for the status row, or null. Cheap enough to call on every paint. */
+/** { done, total, stamp } for the status row and the phone, or null. Cheap enough to call on every paint. */
 export function checklistCount(cwd, now = Date.now()) {
   const file = checklistFile(cwd);
   const hit = cached.get(file);
@@ -224,7 +253,7 @@ export function checklistCount(cwd, now = Date.now()) {
     if (hit && hit.mtime === mtime) count = hit.count;
     else {
       const { done, total } = progressOf(parseChecklist(fs.readFileSync(file, 'utf8')));
-      count = total ? { done, total } : null;
+      count = total ? { done, total, stamp: mtime } : null;
     }
     cached.set(file, { checked: now, mtime, count });
   } catch {

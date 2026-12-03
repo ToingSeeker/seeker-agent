@@ -179,7 +179,7 @@ const state = {
   view: { name: 'home' },
   homeTab: 'control',
   crewPin: null, // the live session picked from the crew on Home, kept up front while it runs
-  sessionTab: 'activity', // activity | tools | metrics
+  sessionTab: 'activity', // activity | tools | metrics | checklist
   toolFilter: 'all', // the Tools tab: all | failed | edits | commands | reads
   error: '',
   picking: false, // the model sheet is open and waiting for lists from the Mac
@@ -204,6 +204,9 @@ const state = {
   // reading: the reply this phone asked to open; making: the key of a job this phone is creating;
   // running: job id → when this phone pressed Run now, so only it hears "nothing to report".
   cron: { jobs: null, asked: 0, runs: new Map(), reading: null, making: null, running: new Map() },
+  // Each project's checklist as the Mac last sent it: workspace id → { list (null: none yet), seen, at }.
+  // `seen` is the version the project's meta named when it came, so a new one there means ask again.
+  checklists: new Map(),
 };
 /** A convenience kept on this phone only. Private windows may refuse storage; the app works without it. */
 function stored(key, fallback) {
@@ -225,7 +228,9 @@ const pings = new Map(); // command id → when it was sent
 const acks = new Map(); // key of an instruction → called with what the Mac answered
 const NO_QUEUE = { items: [], paused: null };
 
-const SESSION_TABS = ['activity', 'tools', 'metrics'];
+const SESSION_TABS = ['activity', 'tools', 'metrics', 'checklist'];
+/** Views that read from the top; the others follow the conversation down to its newest line. */
+const READS_DOWN = new Set(['metrics', 'checklist']);
 const PAGE = 120; // timeline entries drawn at first; older ones on request
 const PREFS_KEY = 'seeker.push.prefs';
 function pushPrefs() {
@@ -388,6 +393,9 @@ function apply(event) {
       break;
     case 'cron':
       if (Array.isArray(event.jobs)) state.cron.jobs = event.jobs;
+      break;
+    case 'checklist':
+      if (typeof event.ws === 'string') state.checklists.set(event.ws, { list: event.list ?? null, seen: state.workspaces.get(event.ws)?.meta?.checklist?.stamp ?? null, at: Date.now() });
       break;
     case 'cron_runs':
       if (Array.isArray(event.runs)) state.cron.runs.set(event.job, event.runs);
@@ -2951,7 +2959,9 @@ function session(ws) {
       ? tools.length
         ? toolsBody(ws, tools, pending)
         : [h('div', { class: 'empty' }, 'No tool has run in this conversation yet.'), pending && h('ol', { class: 'timeline' }, waitingEntry(pending))]
-      : tab === 'metrics'
+      : tab === 'checklist'
+        ? checklistBody(ws)
+        : tab === 'metrics'
         ? [
             metrics(meta),
             section('RUNNING ON'),
@@ -2973,7 +2983,7 @@ function session(ws) {
       // What the agent is doing, in words beside the title. How full the context is stays under the message box.
       up ? h('span', { class: `state-chip plain ${st.tone}${st.busy ? ' busy' : ''}`, role: 'status' }, h('i'), STATE_WORD[st.key]) : h('span', { class: 'state-chip plain danger', role: 'status' }, h('i'), 'Offline'),
       h('button', { class: 'more', 'aria-label': 'More', onclick: menu }, '•••')),
-    h('div', { class: 'tabs seg', role: 'tablist', 'aria-label': 'Session views', onkeydown: tabKeys }, tabButton('activity', 'Activity'), tabButton('tools', tools.length ? `Tools · ${tools.length}` : 'Tools'), tabButton('metrics', 'Metrics')),
+    h('div', { class: 'tabs seg', role: 'tablist', 'aria-label': 'Session views', onkeydown: tabKeys }, tabButton('activity', 'Activity'), tabButton('tools', tools.length ? `Tools · ${tools.length}` : 'Tools'), tabButton('metrics', 'Metrics'), tabButton('checklist', 'Checklist')),
     tab === 'tools' && tools.length > 0 && toolFilters(tools),
   ].filter(Boolean);
   return { head, body };
@@ -2994,6 +3004,138 @@ function toolsBody(ws, tools, pending) {
   const waiting = pending ? waitingEntry(pending) : null;
   if (!shown.length) return [h('div', { class: 'empty' }, `No ${filterLabel(state.toolFilter).toLowerCase()} tools in this conversation.`), waiting && h('ol', { class: 'timeline' }, waiting)];
   return timeline(ws, shown, waiting, { key: `${ws.meta.id}:tools:${state.toolFilter}`, compact: true });
+}
+
+// ── the project checklist ──────────────────────────────────────────────────
+// Kept on the Mac (src/checklist.mjs) and shared by every session of the project. The project's meta
+// carries the file's version; when it moves, this tab asks for the list again.
+
+/** Asks the Mac for a project's checklist: once when the tab opens, and again whenever its version moves. */
+function wantChecklist(meta) {
+  if (!state.linked || !state.online) return;
+  const kept = state.checklists.get(meta.id);
+  const stamp = meta.checklist?.stamp ?? null;
+  if (kept && (kept.seen === stamp || kept.list?.stamp === stamp)) return;
+  if (kept?.asking && Date.now() - kept.asking < 5000) return;
+  state.checklists.set(meta.id, { ...kept, asking: Date.now() });
+  command('checklist', { ws: meta.id, action: 'show' }, { quiet: true });
+}
+
+const CHECK_WORD = { open: 'Open', doing: 'In progress', done: 'Done' };
+
+/** Changes the checklist on the Mac; the Mac answers with the whole list again. An item is named by `item`: `id` is the command's. */
+function checklistDo(meta, fields) {
+  return command('checklist', { ws: meta.id, ...fields });
+}
+
+function checklistBody(ws) {
+  const { meta } = ws;
+  wantChecklist(meta);
+  const up = state.linked && state.online;
+  const kept = state.checklists.get(meta.id);
+  if (!kept || !('list' in kept)) return [h('div', { class: 'empty' }, up ? 'Asking your Mac…' : 'Your Mac is offline. The checklist shows here once it is back.')];
+  const list = kept.list;
+  if (!list)
+    return [
+      h('div', { class: 'empty' }, h('b', {}, 'No checklist yet'), 'A list of what this project has to deliver, kept on your Mac across conversations. Start one here, or ask in the conversation: “make a checklist for the release”.'),
+      h('button', { class: 'btn primary', disabled: !up, onclick: () => newChecklist(meta) }, h('span', { icon: 'plus' }), 'Start a checklist'),
+    ];
+  const doing = list.sections.flatMap((s) => s.items).filter((i) => i.status === 'doing');
+  return [
+    h(
+      'div',
+      { class: 'cl-head' },
+      h('div', { class: 'cl-title' }, list.title),
+      h('div', { class: 'cl-count' }, h('b', {}, `${list.done}/${list.total}`), ` done · ${list.percent}%`),
+      h('div', { class: 'track', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(list.percent), 'aria-label': 'Done' }, h('div', { class: 'fill', style: `width:${list.percent}%` })),
+      doing.length > 0 && h('div', { class: 'cl-now sub' }, `Now: ${doing.map((i) => i.text).join(' · ')}`),
+    ),
+    list.sections.map((s) => [
+      s.title && section(s.title, h('span', { class: 'muted small' }, `${s.items.filter((i) => i.status === 'done').length}/${s.items.length}`)),
+      s.items.length ? h('div', { class: 'group cl-group' }, s.items.map((item) => checklistRow(meta, item, up))) : null,
+    ]),
+    h('button', { class: 'btn', disabled: !up, onclick: () => addToChecklist(meta, list) }, h('span', { icon: 'plus' }), 'Add items'),
+    h('p', { class: 'muted small pad' }, 'Tap the box to tick an item off. SEEKER ticks one only with proof: the test that passed, the commit, the pull request.'),
+  ];
+}
+
+/** One item: the box ticks it (or opens it again), the text opens what is known about it. */
+function checklistRow(meta, item, up) {
+  const done = item.status === 'done';
+  const tick = () => checklistDo(meta, { action: 'set', item: item.id, status: done ? 'open' : 'done' });
+  return h(
+    'div',
+    { class: `row cl-item ${item.status}` },
+    h('button', { class: 'cl-box', type: 'button', role: 'checkbox', 'aria-checked': done ? 'true' : item.status === 'doing' ? 'mixed' : 'false', 'aria-label': `${done ? 'Open again' : 'Done'}: ${item.text}`, disabled: !up, onclick: tick }, done && h('span', { icon: 'check' })),
+    h(
+      'button',
+      { class: 'grow cl-text', type: 'button', onclick: () => checklistItem(meta, item) },
+      h('span', { class: 'label' }, item.text),
+      (item.status === 'doing' || item.proof) && h('span', { class: 'sub' }, item.status === 'doing' ? 'In progress' : item.proof),
+    ),
+  );
+}
+
+function checklistItem(meta, item) {
+  const up = state.linked && state.online;
+  const set = (status, said) => () => checklistDo(meta, { action: 'set', item: item.id, status }).then((ok) => ok && (closeSheet(), toast(said)));
+  const remove = () => confirm(`Remove “${item.text}” from the checklist?`) && checklistDo(meta, { action: 'remove', item: item.id }).then((ok) => ok && (closeSheet(), toast('Removed.')));
+  const who = item.by === 'seeker' ? 'SEEKER' : item.by === 'user' ? 'you' : item.by;
+  sheet(
+    item.text,
+    h(
+      'div',
+      { class: 'group' },
+      row(item.status === 'done' ? 'done' : item.status === 'doing' ? 'timer' : 'list', 'State', CHECK_WORD[item.status], { tone: item.status === 'done' ? 'success' : item.status === 'doing' ? 'warning' : '', sub: item.status === 'done' && item.at ? `${who ? `by ${who}, ` : ''}${moment(item.at)}` : null }),
+      item.proof && row('check', 'Proof', null, { sub: item.proof }),
+      row('tag', 'Item', `#${item.id}`),
+    ),
+    h(
+      'div',
+      { class: 'actions even' },
+      item.status !== 'done' && h('button', { class: 'btn primary', disabled: !up, onclick: set('done', 'Ticked off.') }, h('span', { icon: 'check' }), 'Done'),
+      item.status === 'open' && h('button', { class: 'btn', disabled: !up, onclick: set('doing', 'In progress.') }, 'Start'),
+      item.status !== 'open' && h('button', { class: 'btn', disabled: !up, onclick: set('open', 'Open again.') }, 'Reopen'),
+    ),
+    h('button', { class: 'btn quiet danger', disabled: !up, onclick: remove }, 'Remove from the checklist'),
+  );
+}
+
+function addToChecklist(meta, list) {
+  const named = list.sections.map((s) => s.title).filter(Boolean);
+  const NEW = '\u0000new';
+  const where = h('select', { class: 'field', 'aria-label': 'Section' }, [...named.map((t) => h('option', { value: t }, t)), !named.length && h('option', { value: '' }, 'No section'), h('option', { value: NEW }, 'New section…')].filter(Boolean));
+  if (named.length) where.value = named[named.length - 1];
+  const fresh = h('input', { class: 'field', hidden: true, placeholder: 'Section name', maxlength: '120', 'aria-label': 'New section' });
+  where.addEventListener('change', () => (fresh.hidden = where.value !== NEW));
+  const text = h('textarea', { class: 'field job-text', rows: '4', placeholder: 'One item per line', 'aria-label': 'Items' });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Add');
+  const add = async (e) => {
+    e.preventDefault();
+    if (!text.value.trim()) return text.focus();
+    const section = where.value === NEW ? fresh.value.trim() : where.value;
+    if (where.value === NEW && !section) return fresh.focus();
+    submit.disabled = true;
+    const sent = await checklistDo(meta, { action: 'add', section, text: text.value });
+    if (sent) return closeSheet(), toast('Added.');
+    submit.disabled = false;
+  };
+  sheet('Add to the checklist', h('form', { class: 'job-form', onsubmit: add }, where, fresh, text, h('div', { class: 'actions' }, submit)));
+}
+
+function newChecklist(meta) {
+  const title = h('input', { class: 'field', placeholder: 'Name, e.g. v1.2 release', maxlength: '120', 'aria-label': 'Name' });
+  const text = h('textarea', { class: 'field job-text', rows: '5', placeholder: 'The first items, one per line (optional)', 'aria-label': 'Items' });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Start');
+  const start = async (e) => {
+    e.preventDefault();
+    if (!title.value.trim()) return title.focus();
+    submit.disabled = true;
+    const sent = await checklistDo(meta, { action: 'create', title: title.value.trim(), text: text.value });
+    if (sent) return closeSheet(), toast('Checklist started.');
+    submit.disabled = false;
+  };
+  sheet(`Checklist for ${meta.name}`, h('form', { class: 'job-form', onsubmit: start }, title, text, h('div', { class: 'actions' }, submit)));
 }
 
 function newConversation(meta) {
@@ -3924,7 +4066,7 @@ function draw() {
   const ws = state.workspaces.get(state.view.ws);
   // Stay at the bottom of a growing conversation, unless the reader has scrolled up.
   const atBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
-  const pinned = name === 'session' && state.sessionTab !== 'metrics' && atBottom;
+  const pinned = name === 'session' && !READS_DOWN.has(state.sessionTab) && atBottom;
   const screen = `${name}:${state.view.ws ?? state.view.id ?? ''}:${name === 'home' ? state.homeTab : name === 'session' ? state.sessionTab + (state.sessionTab === 'tools' ? `:${state.toolFilter}` : '') : ''}`;
   // The Sessions list is left alone while nothing it shows has changed: a token streaming in another
   // project does not rebuild it, so a finger or the keyboard focus stays on the row it was on.
@@ -3960,8 +4102,8 @@ function draw() {
   if (!sameScreen && view.dataset.screen?.startsWith('session:')) state.scrolls.set(view.dataset.screen, { top: scroll, bottom: atBottom });
   const kept = sameScreen ? null : state.scrolls.get(screen);
   if (keepFromBottom != null && sameScreen) view.scrollTop = view.scrollHeight - keepFromBottom; // earlier entries were added above
-  else if (kept) view.scrollTop = kept.bottom && state.sessionTab !== 'metrics' ? view.scrollHeight : kept.top;
-  else view.scrollTop = pinned || !sameScreen ? (name === 'session' && state.sessionTab !== 'metrics' ? view.scrollHeight : 0) : scroll;
+  else if (kept) view.scrollTop = kept.bottom && !READS_DOWN.has(state.sessionTab) ? view.scrollHeight : kept.top;
+  else view.scrollTop = pinned || !sameScreen ? (name === 'session' && !READS_DOWN.has(state.sessionTab) ? view.scrollHeight : 0) : scroll;
   keepFromBottom = null;
   view.dataset.screen = screen;
   if (name === 'session') view.setAttribute('role', 'tabpanel'), view.setAttribute('aria-labelledby', `tab-${state.sessionTab}`);
