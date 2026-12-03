@@ -741,6 +741,15 @@ Matikan dengan `--no-checkpoints` atau `/config checkpoints off`.
   bukan ditunggu selamanya. `/board` menampilkan tugas, siapa yang mengerjakan, dan hasilnya; papan berlaku
   selama percakapan dan dikosongkan oleh `/clear`. Worker juga bisa memakai `isolation: "worktree"`, tapi
   masing-masing lalu punya salinan sendiri: sebuah tugas melihat *hasil* tugas sebelumnya, bukan file-nya.
+- **Checklist yang bertahan lintas sesi.** Tiap project bisa punya satu checklist berisi hasil kerja per bagian,
+  lengkap dengan persentase, untuk pekerjaan yang lebih panjang dari satu percakapan (pelacak utama, bukan
+  rencana tugas yang sedang jalan). Minta SEEKER membuatnya dari sebuah rencana, atau mulai sendiri dengan
+  `/checklist new <judul>` dan `/checklist add [<bagian> |] <item>`. SEEKER menandai item yang mulai ia
+  kerjakan dan mencentangnya saat selesai, dan centangnya wajib membawa bukti (test yang lulus, commit, PR)
+  yang ditampilkan di samping item. Centangmu sendiri (`/checklist done <id>`, `undo <id>`, `rm <id>`) tidak
+  perlu bukti. Baris status menampilkan `☑ 4/17`. Daftarnya markdown biasa di `~/.seeker/checklists/`, di luar
+  project, jadi tidak pernah masuk ke repository; `/checklist path` memberi tahu letaknya, dan boleh diedit
+  tangan. Kedua engine memakainya: di Claude Code ia muncul sebagai `mcp__seeker__checklist`.
 - **`/swarm <tujuan>`: pekerjaan besar oleh satu tim, bertahap.** SEEKER menyalakan plan mode, melihat-lihat,
   lalu mengusulkan pekerjaannya sebagai tugas untuk papan, berapa worker, dan apakah memakai worktree; tidak
   ada yang diubah. `/swarm go` (atau `/plan go`) menyetujuinya: tugas masuk ke papan, worker mengerjakannya,
@@ -1025,12 +1034,13 @@ rantainya.
 | --- | --- |
 | `src/cli.mjs` | argumen, startup, loop interaktif |
 | `src/agent.mjs` | loop agent: model → tool → hasil → model, plus perangkuman konteks |
-| `src/tools.mjs` | `read_file` `write_file` `edit_file` `bash` (juga latar belakang) `process_output` `process_stop` `glob` `grep` `list_dir` `web_fetch` `web_search` `ask_user` `task` `skill` `todo_write` |
+| `src/tools.mjs` | `read_file` `write_file` `edit_file` `bash` (juga latar belakang) `process_output` `process_stop` `glob` `grep` `list_dir` `web_fetch` `web_search` `ask_user` `task` `skill` `todo_write` `checklist` |
 | `src/remote.mjs`, `remote-server/` | remote control: daemon di Mac, relay + aplikasi web HP |
 | `src/mcp.mjs` | server MCP: tool tambahan (`mcp__<server>__<tool>`) dari `mcpServers` di config atau `.seeker/mcp.json`; atur lewat `/mcp`. Server yang didefinisikan file proyek tidak dijalankan sebelum kamu setujui di `/mcp` |
 | `src/permissions.mjs` | baca bebas; edit, shell, dan jaringan minta izin |
 | `src/prompt.mjs` | system prompt + instruksi proyek (`SEEKER.md`, lalu `AGENTS.md`, lalu `CLAUDE.md`) |
 | `src/providers.mjs` | daftar penyedia + adapter: Ollama, OpenAI-compatible, Anthropic (SDK) |
+| `src/checklist.mjs` | checklist project: file markdown-nya di `~/.seeker/checklists/`, tool `checklist`, dan `/checklist` |
 | `src/memory.mjs`, `src/review.mjs` | memori yang ditulis SEEKER sendiri, pemindai yang menolak perintah dan rahasia, tinjauan setelah menjawab |
 | `src/skill-manage.mjs` | skill yang ditulis dan dibetulkan SEEKER, catatan pemakaian, kurator |
 | `src/session-search.mjs` | mencari dan membaca percakapan lama |

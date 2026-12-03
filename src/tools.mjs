@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { renderSkill } from './skills.mjs';
 import { workerPrompt } from './board.mjs';
+import { CHECKLIST_DESCRIPTION, CHECKLIST_PARAMETERS, runChecklist } from './checklist.mjs';
 import { describeSpent } from './budget.mjs';
 
 import { imageType, kilobytes, loadImage } from './images.mjs';
@@ -1189,6 +1190,24 @@ export const TOOLS = [
       }));
       const display = ctx.state.todos.map((t) => `${TODO_MARK[t.status]} ${t.content}`).join('\n');
       return { output: 'Todo list updated.', display, displayLines: 30 };
+    },
+  },
+  {
+    name: 'checklist',
+    // It changes only SEEKER's own list for this project in ~/.seeker/checklists, never a project file.
+    risk: 'read',
+    description: CHECKLIST_DESCRIPTION,
+    parameters: CHECKLIST_PARAMETERS,
+    brief: 'Project checklist kept across sessions: "show"; "create" (title, sections) only when asked; "add" (section, items); "start" id; "done" id + proof; "reopen" id.',
+    verbs: ['Updating checklist', 'Updated checklist'],
+    summary: (a) => [a.action, a.id].filter(Boolean).join(' '),
+    async run(args, ctx) {
+      try {
+        const result = runChecklist(args, ctx.cwd);
+        return { ...result, displayLines: 30 };
+      } catch (err) {
+        throw new ToolError(err.message);
+      }
     },
   },
 ];

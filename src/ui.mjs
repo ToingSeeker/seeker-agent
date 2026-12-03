@@ -481,10 +481,11 @@ export class UI {
     return padEnd(c.dim(left.replace(ANSI, '')), width - visibleLength(right)) + right;
   }
 
-  statusBar(width, { model, cwd, used, limit, provider, tokensPerSecond, yolo, full, plan }) {
+  statusBar(width, { model, cwd, used, limit, provider, tokensPerSecond, yolo, full, plan, checklist = null }) {
     const { c } = this;
     const speed = tokensPerSecond ? ` • ${Math.round(tokensPerSecond)} tok/s` : '';
-    const right = `${kilo(used)} tokens • ${contextSize(limit)} context${speed}`;
+    const ticked = checklist ? `☑ ${checklist.done}/${checklist.total} • ` : '';
+    const right = `${ticked}${kilo(used)} tokens • ${contextSize(limit)} context${speed}`;
     const online = `● ${provider.label}${provider.local ? ' online' : ''}`;
     const mode = plan ? '   PLAN' : full ? '   FULL ACCESS' : yolo ? '   YOLO' : '';
     const fixed = 1 + online.length + 3 + model.length + mode.length + 3 + 2 + right.length;

@@ -34,6 +34,7 @@ export const COMMANDS = [
   ['/review', 'Review a change without touching it: /review · staged · commit <sha> · <branch>'],
   ['/agents', 'Agents of your own: helpers with a role, a model and a set of tools'],
   ['/board', 'The task board SEEKER shares with its workers: tasks, who is on each, results'],
+  ['/checklist', 'The project checklist, kept across sessions: /checklist · new <title> · add · done <id> · undo <id>'],
   ['/swarm', 'Big work by a team: /swarm <goal> plans tasks · /swarm go runs workers, a reviewer, a report'],
   ['/orch', 'Orchestrator: /orch <goal> plans tasks with a tier and a check · /orch go runs them on models by tier · /orch off'],
   ['/sandbox', 'Run shell commands in a sandbox that writes only in the project: on · off'],
@@ -403,6 +404,9 @@ export async function runCommand(input, ctx) {
       if (board.notes.length) ui.line(`  ${c.dim(`${board.notes.length} note(s); SEEKER sees them with the tasks.`)}`);
       return;
     }
+
+    case 'checklist':
+      return checklistCommand(rest, arg, ctx);
 
     case 'backend': {
       const { LOCAL, backendOf, checkBackend, describeBackend, parseBackend } = await import('./backend.mjs');
@@ -1002,6 +1006,75 @@ async function runOrch({ agent, ui, permissions, config }) {
   return { prompt: `Run the approved orchestration for: ${goal}`, label: '/orch go' };
 }
 
+export const CHECKLIST_HELP = '/checklist · new <title> · add [<section> |] <item> · start|done|undo|rm <id> [proof] · path';
+
+/**
+ * /checklist: the project checklist (src/checklist.mjs). On its own it shows the list; the words after it
+ * change it. Your own tick needs no proof; SEEKER's does.
+ */
+async function checklistCommand(rest, arg, { agent, ui }) {
+  const cl = await import('./checklist.mjs');
+  const { c } = ui;
+  const cwd = agent.cwd;
+  const [verb = '', ...words] = rest;
+  const tail = arg.slice(verb.length).trim();
+  const show = (list) => ui.line(cl.renderChecklist(list, { color: c }).split('\n').map((l) => `  ${l}`).join('\n'));
+  try {
+    switch (verb.toLowerCase()) {
+      case '':
+      case 'show': {
+        const list = cl.loadChecklist(cwd);
+        if (!list) return ui.notice(`  This project has no checklist yet. Start one with /checklist new <title>, or ask SEEKER to make one from a plan.\n  ${CHECKLIST_HELP}`);
+        return show(list);
+      }
+      case 'new': {
+        if (cl.loadChecklist(cwd)) return ui.warn(`  This project already has a checklist. Edit it by hand at ${tildify(cl.checklistFile(cwd))} to start over.`);
+        const list = cl.saveChecklist(cwd, { title: tail || 'Checklist', sections: [] });
+        return ui.notice(`  Started "${list.title}". Add items with /checklist add [<section> |] <item>.`);
+      }
+      case 'add': {
+        const bar = tail.indexOf('|');
+        const section = bar >= 0 ? tail.slice(0, bar).trim() : null;
+        const text = bar >= 0 ? tail.slice(bar + 1) : tail;
+        return cl.updateChecklist(cwd, (list) => {
+          if (!list) list = { title: 'Checklist', sections: [] };
+          // Without a section, the item joins the last one.
+          const [item] = cl.addItems(list, section ?? list.sections.at(-1)?.title ?? '', text);
+          ui.notice(`  Added ${item.id}: ${item.text}`);
+          return { list };
+        });
+      }
+      case 'start':
+      case 'done':
+      case 'undo':
+      case 'reopen': {
+        const status = verb === 'start' ? 'doing' : verb === 'done' ? 'done' : 'open';
+        return cl.updateChecklist(cwd, (list) => {
+          if (!list) throw new Error('This project has no checklist yet.');
+          const item = cl.setStatus(list, words[0], status, { by: 'user', proof: words.slice(1).join(' ') });
+          const { done, total, percent } = cl.progressOf(list);
+          ui.notice(`  ${cl.CHECK_MARK[status]} ${item.id} ${item.text} — ${done}/${total} (${percent}%)`);
+          return { list };
+        });
+      }
+      case 'rm':
+      case 'remove':
+        return cl.updateChecklist(cwd, (list) => {
+          if (!list) throw new Error('This project has no checklist yet.');
+          const item = cl.removeItem(list, words[0]);
+          ui.notice(`  Removed ${item.id}: ${item.text}`);
+          return { list };
+        });
+      case 'path':
+        return ui.notice(`  ${tildify(cl.checklistFile(cwd))} — plain markdown: [ ] open, [~] in progress, [x] done.`);
+      default:
+        return ui.warn(`  ${CHECKLIST_HELP}`);
+    }
+  } catch (err) {
+    return ui.warn(`  ${err.message}`);
+  }
+}
+
 /** A /command or /skill, not a message that merely starts with a path such as /Users/me/shot.png. */
 export const isSlashCommand = (text) => /^\/[^\s/]+(\s|$)/.test(text);
 
@@ -1014,6 +1087,7 @@ export const PHONE_COMMANDS = [
   ['/swarm', 'Big work by a team: /swarm <goal> plans · /swarm go runs it · /swarm off'],
   ['/orch', 'Orchestrator: /orch <goal> plans · /orch go runs it with checks · /orch off'],
   ['/board', 'The task board: tasks, who is on each, results'],
+  ['/checklist', 'The project checklist: /checklist · add [<section> |] <item> · done <id> · undo <id>'],
   ['/context', 'What fills the context, part by part'],
   ['/usage', 'Tokens used: total, cached share, the last 7 days'],
   ['/compact', 'Summarise the conversation to free up context'],
