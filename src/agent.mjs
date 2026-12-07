@@ -1263,7 +1263,8 @@ export class Agent {
         ui.warn(`  ⚠ ${err.message}.`);
       }
     }
-    if (images.length) message.images = images.slice(0, MAX_IMAGES_PER_MESSAGE);
+    // Pictures sent along (up to 20 from the phone) all go; files named in the text fill up to the usual cap.
+    if (images.length) message.images = images.slice(0, Math.max(MAX_IMAGES_PER_MESSAGE, sent.length));
   }
 
   /**

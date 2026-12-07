@@ -458,8 +458,9 @@ Modelnya harus mendukung vision; `/status` menunjukkan apakah model yang aktif b
 dibaca dari modelnya sendiri. Kalau model tidak bisa melihat gambar, SEEKER memberi tahu, bukan mengirim
 path yang hanya bisa ditebak model.
 
-Dari aplikasi HP, tombol gambar di samping kotak pesan melampirkan sampai empat foto atau screenshot.
-Gambarnya dikecilkan di HP, lalu dienkripsi seperti semua yang dikirimnya. (Relay yang sudah ada perlu
+Dari aplikasi HP, tombol gambar di samping kotak pesan melampirkan sampai 20 foto, screenshot atau file.
+Gambarnya dikecilkan di HP (makin banyak gambarnya, makin kecil masing-masing, supaya satu pesan tetap di
+bawah batas 4 MB relay), lalu dienkripsi seperti semua yang dikirimnya. (Relay yang sudah ada perlu
 di-deploy ulang sekali supaya mendapat aplikasi yang baru.)
 
 Sebaliknya juga bisa: saat agen membuka gambar lewat `read_file` (screenshot yang baru diambilnya, foto

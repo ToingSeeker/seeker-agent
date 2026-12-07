@@ -76,8 +76,9 @@ The model has to support vision; `/status` says whether the current one does. Wi
 from the model itself. If it cannot see images, SEEKER says so instead of sending a path the model would
 have to guess about.
 
-From the phone app, the picture button next to the message box attaches up to four photos or screenshots.
-They are made smaller on the phone, then encrypted like everything else it sends. (An existing relay has
+From the phone app, the picture button next to the message box attaches up to 20 photos, screenshots or files.
+Pictures are made smaller on the phone (the more of them, the smaller each, so a message stays under the
+relay's 4 MB), then encrypted like everything else it sends. (An existing relay has
 to be deployed again once to get the updated app.)
 
 It works the other way too: when the agent opens an image with `read_file` (a screenshot it just took, a
