@@ -1727,9 +1727,12 @@ function sendText(wsId, text, images = [], files = []) {
 
 // ── images ─────────────────────────────────────────────────────────────────
 // A picture is made small enough to travel before it is encrypted and sent: the
-// relay takes 4 MB per message, and encryption plus base64 nearly doubles the size.
-const MAX_ATTACHMENTS = 4;
+// relay takes 4 MB per message, and encryption plus base64 adds a third. All the
+// pictures of one message share PICTURE_CHARS, so with many of them each is sent smaller.
+const MAX_ATTACHMENTS = 20; // must match src/images.mjs and src/transfer.mjs
 const IMAGE_CHARS = 500_000; // base64 characters per picture, about 375 KB
+const PICTURE_CHARS = 2_600_000; // base64 characters for all pictures and previews of one message
+const SHRINK_STEPS = [[1568, 0.82], [1568, 0.6], [1024, 0.6], [768, 0.5], [640, 0.45], [512, 0.4]];
 const KEEP_AS_IS = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 let attachments = []; // waiting to go with the next message: a picture { name, data, thumb }, or a file { kind: 'file', file, name, bytes }
 let uploading = null; // { name, n, chunks, index, count } while a file goes up to the Mac
@@ -1764,20 +1767,38 @@ function shrink(img, side, quality) {
   return canvas.toDataURL('image/jpeg', quality).split(',')[1];
 }
 
-async function prepare(file) {
+async function prepare(file, limit = IMAGE_CHARS) {
   const url = await readDataUrl(file);
   const img = await loadPicture(url);
   const original = url.split(',')[1];
-  let data = KEEP_AS_IS.includes(file.type) && original.length <= IMAGE_CHARS ? original : null;
+  let data = KEEP_AS_IS.includes(file.type) && original.length <= limit ? original : null;
   // 1568 px is as much as vision models look at; smaller and rougher only if that is still too big.
-  for (const [side, quality] of [[1568, 0.82], [1568, 0.6], [1024, 0.6], [768, 0.5]]) {
+  for (const [side, quality] of SHRINK_STEPS) {
     if (data) break;
     const made = shrink(img, side, quality);
-    if (made.length <= IMAGE_CHARS) data = made;
+    if (made.length <= limit) data = made;
   }
   if (!data) throw new Error('too large even when made smaller');
   // Made smaller, it is a JPEG whatever it was; the name says what is really sent.
   return { name: plainName(file.name, data === original ? file.type : 'image/jpeg'), data, thumb: shrink(img, 240, 0.6) };
+}
+
+/**
+ * The pictures of one message, each made smaller where needed so that together they fit in
+ * PICTURE_CHARS. A few pictures go as they are; with many, each gets an equal share.
+ */
+async function fitPictures(pictures) {
+  if (!pictures.length) return pictures;
+  const previews = pictures.reduce((sum, p) => sum + p.thumb.length, 0);
+  const share = Math.min(IMAGE_CHARS, Math.floor((PICTURE_CHARS - previews) / pictures.length));
+  return Promise.all(
+    pictures.map(async (p) => {
+      if (p.data.length <= share) return p;
+      const file = originals.get(p);
+      if (!file) throw new Error(`${p.name} could not be made smaller`);
+      return prepare(file, share);
+    }),
+  );
 }
 
 /**
@@ -4519,7 +4540,12 @@ $('form').addEventListener('submit', async (e) => {
   sending = true;
   draw();
   try {
-    const pictures = attachments.filter((a) => a.kind !== 'file');
+    let pictures = attachments.filter((a) => a.kind !== 'file');
+    try {
+      pictures = await fitPictures(pictures);
+    } catch (err) {
+      return toast(`${err.message}.`);
+    }
     const files = attachments.filter((a) => a.kind === 'file').map((f) => ({ ...f, id: transferId() }));
     if (await sendText(state.view.ws, text, pictures, files)) {
       input.value = '';

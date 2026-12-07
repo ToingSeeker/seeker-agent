@@ -12,7 +12,7 @@ import { kilobytes, plainName } from './images.mjs';
 
 export const CHUNK_BYTES = 2 * 1024 * 1024; // sealed and base64-encoded it stays under the relay's 4 MiB per request
 export const MAX_TRANSFER_BYTES = 300 * 1024 * 1024; // the phone holds a download in memory
-export const MAX_FILES_PER_MESSAGE = 4;
+export const MAX_FILES_PER_MESSAGE = 20; // remote-server/public/app.js MAX_ATTACHMENTS
 export const FILE_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const IDLE_MS = 120_000; // no piece moved for this long: the other side has gone
 

@@ -69,6 +69,8 @@ export function plainName(name, mime = '') {
 
 const base64Bytes = (text) => Math.floor((text.length * 3) / 4);
 const MAX_THUMB_CHARS = 40_000;
+/** Pictures one message from the phone may carry (remote-server/public/app.js MAX_ATTACHMENTS). */
+export const MAX_PHONE_IMAGES = 20;
 
 /**
  * Checks images that arrived from another device (the phone app) instead of from a file here.
@@ -77,7 +79,7 @@ const MAX_THUMB_CHARS = 40_000;
  * @returns {{ name: string, mime: string, data: string, thumb: { mime: string, data: string } | null }[]}
  * @throws {Error} with a message fit to show as it is
  */
-export function receivedImages(list, max = 4) {
+export function receivedImages(list, max = MAX_PHONE_IMAGES) {
   if (list == null) return [];
   if (!Array.isArray(list) || list.length > max) throw new Error(`A message can carry at most ${max} images.`);
   return list.map((entry, i) => {

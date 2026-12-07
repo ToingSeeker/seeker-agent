@@ -129,6 +129,15 @@ test('a new message drops the pictures of earlier turns when the cache is cold, 
   assert.equal(ollama.requests[2].messages.some((m) => m.images?.length), false);
 });
 
+test('all 20 pictures sent from the phone reach the model, past the cap for files named in the text', async () => {
+  const cwd = tmp();
+  const ollama = await fakeOllama([[done('I see them.')]]);
+  const agent = makeAgent(ollama.host, cwd);
+  await agent.runTurn('what are these?', { images: Array.from({ length: 20 }, (_, i) => ({ ...picture, name: `p${i}.png` })) });
+  ollama.close();
+  assert.equal(ollama.requests[0].messages.at(-1).images?.length, 20);
+});
+
 test('the conversation is summarised at compactAt even when the window is far larger', () => {
   const agent = makeAgent('http://127.0.0.1:9', tmp());
   agent.info = { ...agent.info, context: 1_000_000 };

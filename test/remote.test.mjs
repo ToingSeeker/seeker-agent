@@ -600,8 +600,8 @@ test('remote control: pictures sent from the phone reach the model, and what is 
   // Text dressed up as a picture, and more pictures than allowed, never reach the model.
   await me.send('message', { ws: ws.id, text: 'see', images: [{ name: 'x.png', data: Buffer.from('<script>alert(1)</script>').toString('base64') }] });
   await until(() => me.state.replies.some((r) => r.t === 'toast' && /x\.png is not a PNG, JPEG, GIF or WebP image/.test(r.text)));
-  await me.send('message', { ws: ws.id, text: 'see', images: Array.from({ length: 5 }, () => ({ name: 'a.png', data: png })) });
-  await until(() => me.state.replies.some((r) => r.t === 'toast' && /at most 4 images/.test(r.text)));
+  await me.send('message', { ws: ws.id, text: 'see', images: Array.from({ length: 21 }, () => ({ name: 'a.png', data: png })) });
+  await until(() => me.state.replies.some((r) => r.t === 'toast' && /at most 20 images/.test(r.text)));
   assert.equal(asked.length, 1);
 
   // A model without vision is not handed the picture; the user is told why.
