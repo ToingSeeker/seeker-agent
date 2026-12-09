@@ -860,6 +860,61 @@ export function respawnDaemon({ argv = process.argv, env = process.env, pid = pr
   return child.pid;
 }
 
+export const REMOTE_LOG = path.join(HOME_DIR, 'remote.log');
+const LOG_MAX_BYTES = 2 * 1024 * 1024; // then the file moves to remote.log.1 and a new one starts
+
+/**
+ * The daemon's log: each line goes to the terminal and, dated, to ~/.seeker/remote.log. A daemon started
+ * by /restart writes to the terminal of the one it replaced, which may be closed by then, so the file is
+ * the only place left to find out why it stopped. Never throws: a log that cannot be written is skipped.
+ */
+export function remoteLogger({ file = REMOTE_LOG, max = LOG_MAX_BYTES, stderr = process.stderr, now = () => new Date() } = {}) {
+  stderr.on?.('error', () => {}); // a terminal that has gone away must not take the daemon with it
+  return (line) => {
+    const at = now();
+    const text = redactSecrets(String(line));
+    try {
+      stderr.write(`${at.toTimeString().slice(0, 8)}  ${text}\n`);
+    } catch {}
+    if (!file) return;
+    try {
+      if (fs.statSync(file, { throwIfNoEntry: false })?.size > max) fs.renameSync(file, `${file}.1`);
+      const stamp = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')} ${at.toTimeString().slice(0, 8)}`;
+      fs.appendFileSync(file, `${stamp}  ${text}\n`, { mode: 0o600 });
+    } catch {}
+  };
+}
+
+const CRASH_WINDOW = 10 * 60 * 1000;
+const CRASHES_ALLOWED = 3; // restarts after a crash within CRASH_WINDOW; past that it stays down
+
+/**
+ * Keeps one stray error from silently ending `seeker remote`. A promise nobody waited for that fails is
+ * written to the log and the daemon carries on. An exception nothing caught leaves the process in an
+ * unknown state, so it is written to the log with its stack, a replacement is started the way /restart
+ * starts one, and this process ends. The crash times travel in SEEKER_CRASHES, so a fault that
+ * returns at once stops after a few tries instead of restarting forever.
+ */
+export function guardCrashes({ log, proc = process, respawn = respawnDaemon, exit = (code) => process.exit(code), env = process.env, now = Date.now }) {
+  const describe = (err) => (err instanceof Error ? err.stack || err.message : String(err));
+  proc.on('unhandledRejection', (reason) => log(`error nothing waited for (kept running): ${describe(reason)}`));
+  proc.on('uncaughtException', (err) => {
+    log(`crashed: ${describe(err)}`);
+    const recent = String(env.SEEKER_CRASHES ?? '').split(',').map(Number).filter((t) => t > now() - CRASH_WINDOW);
+    if (recent.length >= CRASHES_ALLOWED) {
+      log(`crashed ${recent.length + 1} times in ${CRASH_WINDOW / 60_000} minutes, so it is not restarted. Start it again with \`seeker remote\`.`);
+      return exit(1);
+    }
+    try {
+      const pid = respawn({ env: { ...env, SEEKER_CRASHES: [...recent, now()].join(',') } });
+      log(`restarting after the crash: seeker remote ${pid} takes over`);
+    } catch (failure) {
+      log(`could not restart after the crash: ${failure.message}`);
+    }
+    exit(1);
+  });
+}
+
 /** Waits until process `pid` has ended. False if it is still there after `ms`. */
 export async function processGone(pid, ms = 30_000) {
   const end = Date.now() + ms;
@@ -882,7 +937,7 @@ export class RemoteDaemon {
    * @param {(cwd: string, ui: WebUI, asker: Function) => Promise<{ agent, session }>} opts.build
    * @param {(line: string) => void} [opts.log]
    */
-  constructor({ config, folders, build, info = null, log = () => {}, remember = true, push = {}, link = remember ? LINK_FILE : null, queueFile = remember ? path.join(HOME_DIR, 'queue.json') : null, inbox = INBOX, transcriber = transcribe, speaker = synthesize, respawn = respawnDaemon, cronRun = null, conversationsFile = remember ? path.join(HOME_DIR, 'remote-conversations.json') : null }) {
+  constructor({ config, folders, build, info = null, log = () => {}, remember = true, push = {}, link = remember ? LINK_FILE : null, queueFile = remember ? path.join(HOME_DIR, 'queue.json') : null, inbox = INBOX, transcriber = transcribe, speaker = synthesize, respawn = respawnDaemon, cronRun = null, lockedWait = 60_000, conversationsFile = remember ? path.join(HOME_DIR, 'remote-conversations.json') : null }) {
     // Which saved conversation each project opened from the phone holds, so a restart continues it: folder → file.
     this.conversationsFile = conversationsFile;
     this.conversations = {};
@@ -893,6 +948,7 @@ export class RemoteDaemon {
     this.cronRun = cronRun ?? (async (id, opts) => (await import('./cron-runner.mjs')).runNow(id, opts));
     this.cronRunning = new Set(); // ids of jobs started from the phone that have not finished
     this.respawn = respawn; // starts the process that replaces this one; see restart()
+    this.lockedWait = lockedWait; // how long to wait before trying again when the relay has locked this address out
     this.quit = null; // how this process ends itself (set by whoever started it); without one, restart() only stops the daemon
     this.restarting = false;
     this.inbox = inbox; // where files sent from the phone are saved
@@ -2052,7 +2108,9 @@ export class RemoteDaemon {
       try {
         const res = await fetch(`${this.url}/agent/stream`, { headers: this.#headers(), signal: this.stream.signal });
         if (res.status === 401) throw Object.assign(new Error('The relay rejected this machine. Check that SEEKER_REMOTE_AUTH on the relay is the value from `seeker remote --setup`.'), { fatal: true });
-        if (res.status === 429) throw Object.assign(new Error('The relay has locked this address out after wrong attempts. Wait 15 minutes.'), { fatal: true });
+        // Wrong attempts from this address (a phone on the same Wi-Fi with an old link, say) lock the
+        // Mac out too. That passes after 15 minutes, so it waits instead of stopping for good.
+        if (res.status === 429) throw Object.assign(new Error('the relay has locked this address out after wrong attempts; it lets it in again within 15 minutes'), { wait: this.lockedWait });
         if (!res.ok) throw new Error(`relay answered HTTP ${res.status}`);
         this.log('connected to the relay');
         wait = 1000;
@@ -2073,9 +2131,10 @@ export class RemoteDaemon {
       } catch (err) {
         if (!this.running) break;
         if (err.fatal) throw err;
-        this.log(`relay: ${err.cause?.code ?? err.message} — reconnecting in ${Math.round(wait / 1000)}s`);
-        await new Promise((resolve) => setTimeout(resolve, wait));
-        wait = Math.min(wait * 2, 30_000);
+        const pause = err.wait ?? wait;
+        this.log(`relay: ${err.cause?.code ?? err.message} — reconnecting in ${Math.round(pause / 1000)}s`);
+        await new Promise((resolve) => setTimeout(resolve, pause));
+        if (!err.wait) wait = Math.min(wait * 2, 30_000);
       }
     }
   }
