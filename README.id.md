@@ -405,6 +405,11 @@ bergabung sendiri dan tampil di HP sebagai *terminal session*. Tidak ada yang pe
   tersambung lagi dengan sendirinya. Ditunda kalau proyek lain masih bekerja. Jangan menyuruh agen me-restart
   lewat perintah: agen berjalan di dalam `seeker remote`, jadi ia akan mematikan dirinya sendiri beserta
   perintahnya. Perintah seperti itu ditolak, apa pun mode persetujuannya.
+- **Kalau berhenti sendiri:** lognya ada di `~/.seeker/remote.log` (baris bertanggal, kunci disembunyikan;
+  di 2 MB filenya dipindah ke `remote.log.1`). Error yang tidak tertangkap ditulis di sana lengkap dengan
+  stack-nya, lalu `seeker remote` baru dinyalakan menggantikannya, sama seperti `/restart`; setelah 3 kali
+  crash dalam 10 menit ia dibiarkan mati dan lognya menyebutkan itu. Relay yang mengunci alamatmu karena
+  percobaan salah (misalnya HP di Wi-Fi yang sama dengan link lama) ditunggu, bukan lagi membuatnya berhenti.
 - **HP hilang, atau link bocor:** hapus `"secret"` di bawah `"remote"` pada `~/.seeker/config.json`, jalankan
   `seeker remote --setup`, pasang `SEEKER_REMOTE_AUTH` yang baru di relay, lalu pasangkan ulang HP-mu. Link lama
   berhenti berfungsi begitu relay memakai nilai baru.

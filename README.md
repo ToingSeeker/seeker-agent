@@ -992,6 +992,11 @@ running, the terminal works exactly as before.
   its own, and the old one stops once it has; the app reconnects by itself. It waits while another project is
   still working. Do not ask the agent to restart it with a command: the agent runs inside `seeker remote`, so
   it would end itself and the command with it. Such a command is refused, whatever the approval mode.
+- **If it stops by itself:** its log is in `~/.seeker/remote.log` (dated lines, keys hidden; at 2 MB the
+  file moves to `remote.log.1`). An error nothing caught is written there with its stack, and a new
+  `seeker remote` starts in its place the way `/restart` starts one; after 3 crashes in 10 minutes it stays
+  down and the log says so. A relay that has locked your address out after wrong attempts (a phone on the
+  same Wi-Fi with an old link, say) is waited out instead of ending it.
 - **Lost phone, or the link leaked:** delete `"secret"` under `"remote"` in `~/.seeker/config.json`, run
   `seeker remote --setup`, put the new `SEEKER_REMOTE_AUTH` on the relay, and pair your phones again. The old
   link stops working as soon as the relay has the new value.

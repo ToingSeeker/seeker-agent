@@ -4,7 +4,7 @@ import { Agent } from './agent.mjs';
 import { BUILT_IN, COMMANDS, isSlashCommand, matchCommands, resolveModel, runCommand, runPhoneCommand } from './commands.mjs';
 import { Picker } from './picker.mjs';
 import { OUTPUT_FORMATS, attachJson } from './json-output.mjs';
-import { RemoteDaemon, Workspace, processGone, remoteCredentials, stayAwake } from './remote.mjs';
+import { REMOTE_LOG, RemoteDaemon, Workspace, guardCrashes, processGone, remoteCredentials, remoteLogger, stayAwake } from './remote.mjs';
 import { saveImages, startsWithFile } from './images.mjs';
 import { TerminalLink, teeUi, terminalId } from './link.mjs';
 import { VERSION, loadConfig, normalizeHost, saveConfig } from './config.mjs';
@@ -327,7 +327,10 @@ export async function main(argv) {
 
   if (gateway) {
     const { createGateway } = await import('./gateway.mjs');
-    const log = (line) => console.error(`${new Date().toTimeString().slice(0, 8)}  ${line}`);
+    // To the terminal and to ~/.seeker/remote.log, which outlives the terminal: see remoteLogger.
+    const log = remoteLogger();
+    log(`seeker remote ${VERSION} started (pid ${process.pid})`);
+    guardCrashes({ log });
     const hub = new McpHub({ servers: readServers(config, cwd) });
     await hub.connectAll();
     const running = await createGateway({ config, cwd, info, tools: () => hub.tools(), log });
@@ -448,10 +451,11 @@ export async function main(argv) {
     stayAwake();
     // The daemon logs it, updates the phone's Schedule screen and sends the notification.
     startCron((r) => daemon.cronDone(r).catch(() => {}));
-    console.error(`SEEKER remote · ${config.model} via ${provider.label}\nrelay  ${config.remote.url}\nTo pair a phone: seeker remote --setup   ·   Ctrl+C stops it.\n`);
+    console.error(`SEEKER remote · ${config.model} via ${provider.label}\nrelay  ${config.remote.url}\nTo pair a phone: seeker remote --setup   ·   Ctrl+C stops it.\nlog    ${tildify(REMOTE_LOG)}\n`);
     try {
       await daemon.start();
     } catch (err) {
+      log(`stopped: ${err.message}`);
       ui.error(`seeker: ${err.message}`);
       process.exit(1);
     }
