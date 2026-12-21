@@ -4,6 +4,10 @@ What changed in SEEKER, newest first. Versions follow the number in `package.jso
 
 ## Unreleased
 
+- **API keys can be set from `/config`.** The `apiKeys` row says how many cloud providers have a key; Enter opens the
+  same list as `/key`, and the key is typed hidden. `/config apiKeys groq` goes straight to one provider. Typing
+  `none` in place of a key removes the saved one, in `/key` too.
+
 - **The Telegram bot is set up from `/config`.** `telegramToken` (typed hidden, shown only as set or not set) and
   `telegramAllow` (the user ids it answers) no longer need `~/.seeker/config.json` edited by hand. Neither can be
   changed from the phone.

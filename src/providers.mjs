@@ -48,6 +48,9 @@ export function providerDefs(config) {
   return [...PROVIDERS, ...custom];
 }
 
+/** The providers an API key can be set for. */
+export const keyedProviders = (config) => providerDefs(config).filter((d) => !d.local && d.kind !== 'claude-code');
+
 // One pool of API keys per provider, rebuilt when the configured keys change.
 const pools = new Map();
 

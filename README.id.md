@@ -101,7 +101,7 @@ lalu menyebutkan cara memperbaiki yang kurang. Tidak mengubah apa pun dan tidak 
 | Cloud | Anthropic (Claude), OpenAI, Google Gemini, xAI Grok, DeepSeek, Mistral, Moonshot Kimi, Groq, Cerebras, Together AI, Fireworks AI, OpenRouter |
 | Buatan sendiri | endpoint apa pun yang kompatibel dengan OpenAI — tambahkan `"providers": { "nama": { "baseUrl": "https://…/v1" } }` di config |
 
-Kunci API diketik lewat `/key` (tersimpan di `~/.seeker/config.json`, hanya bisa dibaca pemilik) atau diambil dari
+Kunci API diketik lewat `/key`, atau `apiKeys` di `/config` (tersimpan di `~/.seeker/config.json`, hanya bisa dibaca pemilik) atau diambil dari
 variabel lingkungan (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, …). Dari baris perintah:
 `seeker --provider openai -m <model>`.
 

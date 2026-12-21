@@ -102,7 +102,7 @@ export const DEFAULTS = {
 /**
  * Settings `/config` may change, with how to read each from text. Returns undefined when the text is invalid.
  * `telegram`: kept under gateway.telegram by that name, not at the top level. `secret`: typed hidden, never shown.
- * `terminalOnly`: not offered to, nor accepted from, the phone.
+ * `terminalOnly`: not offered to, nor accepted from, the phone. `opens`: a screen of its own instead of one value.
  */
 const bool = (v) => ({ true: true, on: true, yes: true, ya: true, false: false, off: false, no: false, tidak: false })[v.toLowerCase()];
 const int = (min) => (v) => (/^\d+$/.test(v) && Number(v) >= min ? Number(v) : undefined);
@@ -144,6 +144,7 @@ export const SETTINGS = {
   voiceWords: { parse: (v) => (['-', 'none'].includes(v.trim().toLowerCase()) ? '' : v.split(',').map((w) => w.trim()).filter(Boolean).join(', ')), help: 'words voice notes should spell right, comma-separated (SEEKER is always one); "-" to clear' },
   voiceWhisperModel: { parse: (v) => (['', 'auto', 'none', '-'].includes(v.toLowerCase()) ? '' : v), help: 'whisper.cpp model file for voice notes ("auto" finds the largest installed)' },
   voiceAutoSend: { parse: bool, help: 'send a voice note as soon as it is text, instead of putting it in the box to check' },
+  apiKeys: { parse: () => undefined, help: 'API keys of the cloud providers: Enter to choose one and paste its key', opens: true, terminalOnly: true },
   telegramToken: {
     parse: (v) => (['none', 'off', '-'].includes(v.trim().toLowerCase()) ? '' : /^\d{5,}:[\w-]{30,}$/.test(v.trim()) ? v.trim() : undefined),
     help: 'bot token from @BotFather, for `seeker gateway` ("none" to clear)',

@@ -240,7 +240,7 @@ how to fix what is missing. It changes nothing and prints no key.
 | Cloud | Anthropic (Claude), OpenAI, Google Gemini, xAI Grok, DeepSeek, Mistral, Moonshot Kimi, Groq, Cerebras, Together AI, Fireworks AI, OpenRouter |
 | Your own | any OpenAI-compatible endpoint — add `"providers": { "name": { "baseUrl": "https://…/v1" } }` to the config |
 
-API keys are typed in with `/key` (stored in `~/.seeker/config.json`, readable by the owner only) or taken
+API keys are typed in with `/key`, or `apiKeys` in `/config` (stored in `~/.seeker/config.json`, readable by the owner only) or taken
 from the environment (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, …). From the command line:
 `seeker --provider openai -m <model>`.
 
