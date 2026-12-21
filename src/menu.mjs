@@ -1,6 +1,7 @@
 // Arrow-key screens: the settings menu behind /config and the list picker
 // used by /model and /resume.
 import { DEFAULTS, SETTINGS, configPath } from './config.mjs';
+import { apiKey, keyedProviders } from './providers.mjs';
 import { truncate } from './ui.mjs';
 
 /** The values ←→ and Enter step through. Every on/off setting is in here, so none is left that cannot be switched. */
@@ -28,6 +29,10 @@ const LABELS = {
 
 /** A setting's value as the screen shows it. A secret is only ever "set" or "not set". */
 export function shownValue(key, config) {
+  if (key === 'apiKeys') {
+    const count = keyedProviders(config).filter((d) => apiKey(d, config)).length;
+    return count ? `${count} set` : 'none set';
+  }
   const { telegram, secret } = SETTINGS[key];
   if (!telegram) return LABELS[config[key]] ?? String(config[key]);
   const value = config.gateway?.telegram?.[telegram];
@@ -197,10 +202,11 @@ export async function pickMany({ term, ui, title, items: all }) {
 
 /**
  * The settings screen: arrow keys to move and change, every change saved at once.
- * @param {{ term, ui, config, modelNames: string[], apply: (key: string, value: unknown) => Promise<void> }} deps
+ * @param {{ term, ui, config, modelNames: string[], apply: (key: string, value: unknown) => Promise<void>, open?: (key: string) => Promise<void> }} deps
  *        `apply` persists a setting and pushes it into the running session.
+ *        `open` shows the screen of a setting that has one (SETTINGS[key].opens).
  */
-export async function configMenu({ term, ui, config, modelNames, apply }) {
+export async function configMenu({ term, ui, config, modelNames, apply, open }) {
   const { c } = ui;
   const keys = Object.keys(SETTINGS);
   const choices = { ...CHOICES, model: modelNames };
@@ -264,6 +270,12 @@ export async function configMenu({ term, ui, config, modelNames, apply }) {
     // The value is typed in the input box while the menu stays on screen.
     const key = editing;
     editing = null;
+    if (SETTINGS[key].opens) {
+      await open(key);
+      screen.setFooter({ idle: 'Use the arrow keys in the settings above' });
+      status = '';
+      continue;
+    }
     status = c.accent(`Type the new ${key} below, then Enter (empty = keep)`);
     screen.setLive(rows());
     const { help, secret = false } = SETTINGS[key];

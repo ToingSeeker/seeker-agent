@@ -4,7 +4,7 @@ import { SETTINGS, saveConfig, saveProviderConfig, saveTelegramSetting } from '.
 import { isConnectionRefused } from './http.mjs';
 import { serverFingerprint } from './mcp.mjs';
 import { configMenu, pickList, pickMany, shownValue } from './menu.mjs';
-import { apiKey, createProvider, keyPool, needsKey, providerDefs } from './providers.mjs';
+import { apiKey, createProvider, keyPool, keyedProviders, needsKey, providerDefs } from './providers.mjs';
 import { renderSkill, skillChoices } from './skills.mjs';
 import { contextSize, kilo, tildify } from './ui.mjs';
 
@@ -96,11 +96,35 @@ export async function switchModel(provider, model, { agent, config }) {
 /** Asks for a provider's API key (typed hidden) and stores it. Returns false if the user backed out. */
 async function askKey(def, { term, ui, config }) {
   if (def.env && process.env[def.env]) ui.notice(`  ${def.env} is set in your shell and takes priority over a stored key.`);
-  const key = await term.ask(`Paste your ${def.label} API key (hidden) — empty to cancel`, { mask: true });
+  const key = await term.ask(`Paste your ${def.label} API key (hidden) — empty to cancel${config.providers?.[def.id]?.apiKey ? ', "none" to remove the saved one' : ''}`, { mask: true });
   if (!key) return false;
+  if (key.toLowerCase() === 'none') {
+    saveProviderConfig(config, def.id, { apiKey: undefined });
+    ui.notice(`  ${def.label} key removed.${apiKey(def, config) ? ' Another one is still in use, from your shell or its apiKeys list.' : ''}`);
+    return false;
+  }
   saveProviderConfig(config, def.id, { apiKey: key });
   ui.notice(`  ${def.label} key saved to ~/.seeker/config.json (readable only by you).`);
   return true;
+}
+
+/** The /key flow, also behind apiKeys in /config: pick a provider (or take the one named), then type its key. */
+async function chooseKey(ctx, named = '') {
+  const { agent, ui, term, config } = ctx;
+  const defs = keyedProviders(config);
+  if (named) {
+    const def = defs.find((d) => [d.id, d.label.toLowerCase()].includes(named.toLowerCase()));
+    // What was typed is not repeated: it may be a key.
+    return def ? askKey(def, ctx) : ui.warn(`  That is not a provider that takes a key. One of: ${defs.map((d) => d.id).join(', ')}. Give only its name; the key is then asked for, hidden.`);
+  }
+  const at = await pickList({
+    term,
+    ui,
+    title: 'Set an API key for…',
+    items: defs.map((d) => ({ label: d.label, hint: apiKey(d, config) ? 'key set — will be replaced' : `no key${d.env ? ` (or export ${d.env})` : ''}` })),
+    initial: Math.max(0, defs.findIndex((d) => d.id === agent.provider.id)),
+  });
+  if (at !== -1) await askKey(defs[at], ctx);
 }
 
 function providerStatus(def, { agent, config }) {
@@ -660,15 +684,7 @@ export async function runCommand(input, ctx) {
     }
 
     case 'key': {
-      const defs = providerDefs(config).filter((d) => !d.local && d.kind !== 'claude-code');
-      const at = await pickList({
-        term,
-        ui,
-        title: 'Set an API key for…',
-        items: defs.map((d) => ({ label: d.label, hint: apiKey(d, config) ? 'key set — will be replaced' : `no key${d.env ? ` (or export ${d.env})` : ''}` })),
-        initial: Math.max(0, defs.findIndex((d) => d.id === agent.provider.id)),
-      });
-      if (at !== -1) await askKey(defs[at], ctx);
+      await chooseKey(ctx);
       return;
     }
 
@@ -767,12 +783,13 @@ export async function runCommand(input, ctx) {
       const [key, ...valueParts] = rest;
       if (!key) {
         const modelNames = await agent.provider.listModels().then((list) => list.map((m) => m.name), () => [agent.model]);
-        await configMenu({ term, ui, config, modelNames, apply });
+        await configMenu({ term, ui, config, modelNames, apply, open: () => chooseKey(ctx) });
         return;
       }
       const setting = SETTINGS[key];
       if (!setting) return ui.warn(`  Unknown setting: ${key} — type /config to open the menu`);
       if (key === 'model') return runCommand(`/model ${valueParts.join(' ')}`, ctx);
+      if (key === 'apiKeys') return void (await chooseKey(ctx, valueParts.join(' ')));
       let given = valueParts.join(' ');
       if (setting.secret && !['none', 'off', '-'].includes(given.toLowerCase())) {
         // Typed on the command line it would stay on the screen, so it is always asked for hidden.
