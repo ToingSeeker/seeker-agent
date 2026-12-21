@@ -26,6 +26,15 @@ const LABELS = {
   '': 'default',
 };
 
+/** A setting's value as the screen shows it. A secret is only ever "set" or "not set". */
+export function shownValue(key, config) {
+  const { telegram, secret } = SETTINGS[key];
+  if (!telegram) return LABELS[config[key]] ?? String(config[key]);
+  const value = config.gateway?.telegram?.[telegram];
+  if (!value?.length) return 'not set';
+  return secret ? 'set' : [value].flat().join(', ');
+}
+
 /** The value one step left (-1) or right (+1) of `current`, wrapping around. */
 export function step(choices, current, direction) {
   const at = choices.indexOf(current);
@@ -210,7 +219,7 @@ export async function configMenu({ term, ui, config, modelNames, apply }) {
     const { width } = screen;
     const lines = ['', `  ${c.accentBold('Settings')}`];
     keys.forEach((key, i) => {
-      const value = LABELS[config[key]] ?? String(config[key]);
+      const value = shownValue(key, config);
       const active = i === selected;
       const shown = active && choices[key] ? `‹ ${value} ›` : `  ${value}`;
       const plain = `${active ? '❯' : ' '} ${key.padEnd(15)} ${shown.padEnd(28)} `;
@@ -226,7 +235,7 @@ export async function configMenu({ term, ui, config, modelNames, apply }) {
   const set = async (key, value) => {
     try {
       await apply(key, value);
-      status = c.green(`✓ ${key} = ${LABELS[value] ?? value}`);
+      status = c.green(`✓ ${key} = ${shownValue(key, config)}`);
     } catch (err) {
       status = c.red(`✗ ${err.message}`);
     }
@@ -257,7 +266,8 @@ export async function configMenu({ term, ui, config, modelNames, apply }) {
     editing = null;
     status = c.accent(`Type the new ${key} below, then Enter (empty = keep)`);
     screen.setLive(rows());
-    const typed = await term.ask(`New value for ${key} — ${SETTINGS[key].help}`);
+    const { help, secret = false } = SETTINGS[key];
+    const typed = await term.ask(`New value for ${key}${secret ? ' (hidden)' : ''} — ${help}`, { mask: secret });
     if (typed) {
       const value = SETTINGS[key].parse(typed);
       if (value === undefined) status = c.red(`✗ not a valid value for ${key}`);

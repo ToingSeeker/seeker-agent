@@ -176,6 +176,7 @@ export class Terminal {
 
   #remember(text) {
     if (!text.trim() || this.history.at(-1) === text) return;
+    if (/^\s*\/(config|configure|settings)\s+\w*token\s+\S/i.test(text)) return; // a token typed on the line instead of at the hidden prompt
     this.history.push(text);
     if (this.history.length > HISTORY_MAX) this.history = this.history.slice(-HISTORY_MAX);
     try {

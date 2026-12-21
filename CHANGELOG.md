@@ -4,6 +4,10 @@ What changed in SEEKER, newest first. Versions follow the number in `package.jso
 
 ## Unreleased
 
+- **The Telegram bot is set up from `/config`.** `telegramToken` (typed hidden, shown only as set or not set) and
+  `telegramAllow` (the user ids it answers) no longer need `~/.seeker/config.json` edited by hand. Neither can be
+  changed from the phone.
+
 - **Talk mode: pick the voice that reads replies, and Azure cloud voices.** Settings → Voice on the phone lists the
   phone's own Indonesian and English voices and Azure AI Speech voices (Ardi, a male Indonesian voice, Gadis, and
   multilingual ones), each with Try. An Azure voice is spoken by the Mac with the key kept there (set from the phone

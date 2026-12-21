@@ -1609,6 +1609,8 @@ test('remote: the phone changes the settings /config holds, they take effect at 
   // What is not a setting, or not a valid value, changes nothing.
   await me.send('config', { key: 'numCtx', value: '12' });
   await toasted(/Not a valid value for numCtx/);
+  await me.send('config', { key: 'telegramAllow', value: '42' });
+  await toasted(/telegramAllow is changed in the terminal/);
   for (const key of ['remote', 'providers', 'model', '__proto__', 'constructor']) await me.send('config', { key, value: 'x' });
   await until(() => me.state.replies.filter((r) => r.t === 'toast' && /Unknown setting/.test(r.text)).length === 5);
   assert.equal(config.numCtx, 8192);

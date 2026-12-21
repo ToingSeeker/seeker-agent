@@ -189,7 +189,7 @@ export class Gateway {
       if (this.told.has(who)) return;
       this.told.add(who);
       this.log(`${platform.name} · refused ${userName || 'someone'} (id ${user}), who is not on the allow list`);
-      return say(`This is a private SEEKER. Your ${platform.name} id is ${user} — its owner can let you in by adding it to gateway.${platform.name}.allow in ~/.seeker/config.json.`);
+      return say(`This is a private SEEKER. Your ${platform.name} id is ${user} — its owner can let you in by adding it to ${platform.name === 'telegram' ? 'telegramAllow in /config, then restarting the gateway' : `gateway.${platform.name}.allow in ~/.seeker/config.json`}.`);
     }
     const body = text.trim();
     if (!body) return;

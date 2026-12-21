@@ -852,7 +852,9 @@ tempat gateway dijalankan. Tidak ada yang perlu bisa dijangkau dari internet: SE
 Isi yang kamu pakai saja; token juga bisa lewat `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `SLACK_BOT_TOKEN`, dan
 `SLACK_APP_TOKEN`.
 
-- **Telegram:** buat bot lewat @BotFather dan pakai tokennya.
+- **Telegram:** buat bot lewat @BotFather, lalu di SEEKER ketik `/config telegramToken` dan tempel tokennya (tersembunyi), dan
+  `/config telegramAllow <id-mu>`; keduanya juga ada di menu `/config`. Hanya bisa diubah di terminal, tidak dari HP.
+  Gateway yang sedang jalan perlu dijalankan ulang.
 - **Discord:** buat aplikasi dengan bot, undang ke servermu, dan pakai token botnya. Tidak perlu privileged intent.
 - **Slack:** buat app dengan Socket Mode menyala, token tingkat app (`connections:write`), scope bot `chat:write`,
   `im:history`, dan `app_mentions:read`, serta event `message.im` dan `app_mention`.

@@ -1227,6 +1227,7 @@ export class RemoteDaemon {
   #configure(key, raw) {
     const setting = key === 'model' ? null : Object.hasOwn(SETTINGS, key) ? SETTINGS[key] : null;
     if (!setting) throw new Error(`Unknown setting: ${String(key).slice(0, 40)}`);
+    if (setting.terminalOnly) throw new Error(`${key} is changed in the terminal on your Mac.`);
     const value = setting.parse(String(raw ?? '').trim().slice(0, 200));
     if (value === undefined || value === '') throw new Error(`Not a valid value for ${key} (${setting.help}).`);
     const def = this.#activeDef();
