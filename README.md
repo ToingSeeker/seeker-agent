@@ -624,7 +624,9 @@ the gateway was started in. Nothing has to be reachable from the internet: SEEKE
 Set up only the ones you use; the tokens can also come from `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`,
 `SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN`.
 
-- **Telegram:** make a bot with @BotFather and use its token.
+- **Telegram:** make a bot with @BotFather, then in SEEKER type `/config telegramToken` and paste its token (hidden), and
+  `/config telegramAllow <your user id>`; both are in the `/config` menu too. They are changed only in the terminal, not from
+  the phone. Restart a gateway that is already running.
 - **Discord:** make an application with a bot, invite it to your server, and use the bot token. No privileged intent
   is needed.
 - **Slack:** make an app with Socket Mode on, an app-level token (`connections:write`), the bot scopes `chat:write`,

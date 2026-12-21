@@ -99,7 +99,11 @@ export const DEFAULTS = {
   voiceAutoSend: false,
 };
 
-/** Settings `/config` may change, with how to read each from text. Returns undefined when the text is invalid. */
+/**
+ * Settings `/config` may change, with how to read each from text. Returns undefined when the text is invalid.
+ * `telegram`: kept under gateway.telegram by that name, not at the top level. `secret`: typed hidden, never shown.
+ * `terminalOnly`: not offered to, nor accepted from, the phone.
+ */
 const bool = (v) => ({ true: true, on: true, yes: true, ya: true, false: false, off: false, no: false, tidak: false })[v.toLowerCase()];
 const int = (min) => (v) => (/^\d+$/.test(v) && Number(v) >= min ? Number(v) : undefined);
 export const SETTINGS = {
@@ -140,6 +144,23 @@ export const SETTINGS = {
   voiceWords: { parse: (v) => (['-', 'none'].includes(v.trim().toLowerCase()) ? '' : v.split(',').map((w) => w.trim()).filter(Boolean).join(', ')), help: 'words voice notes should spell right, comma-separated (SEEKER is always one); "-" to clear' },
   voiceWhisperModel: { parse: (v) => (['', 'auto', 'none', '-'].includes(v.toLowerCase()) ? '' : v), help: 'whisper.cpp model file for voice notes ("auto" finds the largest installed)' },
   voiceAutoSend: { parse: bool, help: 'send a voice note as soon as it is text, instead of putting it in the box to check' },
+  telegramToken: {
+    parse: (v) => (['none', 'off', '-'].includes(v.trim().toLowerCase()) ? '' : /^\d{5,}:[\w-]{30,}$/.test(v.trim()) ? v.trim() : undefined),
+    help: 'bot token from @BotFather, for `seeker gateway` ("none" to clear)',
+    telegram: 'token',
+    secret: true,
+    terminalOnly: true,
+  },
+  telegramAllow: {
+    parse: (v) => {
+      if (['none', 'off', '-'].includes(v.trim().toLowerCase())) return [];
+      const ids = v.split(/[\s,]+/).filter(Boolean);
+      return ids.length && ids.every((id) => /^\d+$/.test(id)) ? [...new Set(ids)] : undefined;
+    },
+    help: 'Telegram user ids the bot answers, comma separated; message the bot to learn yours ("none" to clear)',
+    telegram: 'allow',
+    terminalOnly: true,
+  },
   keepAlive: { parse: (v) => v, help: 'how long the model stays in memory' },
   host: {
     parse: (v) => {
@@ -203,6 +224,13 @@ export function saveConfig(patch) {
   // The file can hold API keys, so only the owner may read it.
   fs.writeFileSync(CONFIG_FILE, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   fs.chmodSync(CONFIG_FILE, 0o600);
+}
+
+/** Saves one of the Telegram settings under gateway.telegram, in memory and on disk, leaving the rest of gateway alone. */
+export function saveTelegramSetting(config, name, value) {
+  const put = (gateway) => ({ ...(gateway ?? {}), telegram: { ...(gateway?.telegram ?? {}), [name]: value } });
+  config.gateway = put(config.gateway);
+  saveConfig({ gateway: put(readFile().gateway) });
 }
 
 /** Updates one provider's entry, in memory and on disk. A value of `undefined` removes that key. */

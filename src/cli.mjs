@@ -335,7 +335,7 @@ export async function main(argv) {
     await hub.connectAll();
     const running = await createGateway({ config, cwd, info, tools: () => hub.tools(), log });
     if (!running) {
-      ui.error('seeker: no chat platform is set up.\n  Put a bot token and your own user id in ~/.seeker/config.json, for example:\n  "gateway": { "telegram": { "token": "123:ABC…", "allow": ["123456789"] } }\n  (discord: token + allow · slack: botToken + appToken + allow — see the README)');
+      ui.error('seeker: no chat platform is set up.\n  For Telegram: run seeker, then /config telegramToken and /config telegramAllow <your user id>.\n  Or put them in ~/.seeker/config.json:\n  "gateway": { "telegram": { "token": "123:ABC…", "allow": ["123456789"] } }\n  (discord: token + allow · slack: botToken + appToken + allow — see the README)');
       process.exit(1);
     }
     console.error(`SEEKER gateway · ${config.model} via ${provider.label}\n${running.platforms.map((p) => `${p.name} (${p.allow.size} allowed)`).join(' · ')}\nFolder: ${cwd}   ·   every edit and command is asked about in the chat\nCtrl+C stops it.`);

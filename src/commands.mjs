@@ -1,9 +1,9 @@
 // Slash commands for the interactive prompt.
 import { saveClipboardImage } from './images.mjs';
-import { SETTINGS, saveConfig, saveProviderConfig } from './config.mjs';
+import { SETTINGS, saveConfig, saveProviderConfig, saveTelegramSetting } from './config.mjs';
 import { isConnectionRefused } from './http.mjs';
 import { serverFingerprint } from './mcp.mjs';
-import { configMenu, pickList, pickMany } from './menu.mjs';
+import { configMenu, pickList, pickMany, shownValue } from './menu.mjs';
 import { apiKey, createProvider, keyPool, needsKey, providerDefs } from './providers.mjs';
 import { renderSkill, skillChoices } from './skills.mjs';
 import { contextSize, kilo, tildify } from './ui.mjs';
@@ -180,6 +180,7 @@ export async function applySetting(key, value, ctx) {
     if (!agent.caps.tools) throw new Error(`${value} is active but cannot call tools (chat only)`);
     return;
   }
+  if (SETTINGS[key]?.telegram) return saveTelegramSetting(config, SETTINGS[key].telegram, value);
   config[key] = value;
   saveConfig({ [key]: value });
   if (key === 'permissionMode') permissions.mode = value;
@@ -772,10 +773,18 @@ export async function runCommand(input, ctx) {
       const setting = SETTINGS[key];
       if (!setting) return ui.warn(`  Unknown setting: ${key} — type /config to open the menu`);
       if (key === 'model') return runCommand(`/model ${valueParts.join(' ')}`, ctx);
-      const value = setting.parse(valueParts.join(' '));
+      let given = valueParts.join(' ');
+      if (setting.secret && !['none', 'off', '-'].includes(given.toLowerCase())) {
+        // Typed on the command line it would stay on the screen, so it is always asked for hidden.
+        if (given) ui.warn(`  ${key} is not taken from the command line, where it stays readable. Paste it below instead.`);
+        given = await term?.ask(`${key} (hidden) — empty to cancel`, { mask: true });
+        if (!given) return;
+      }
+      const value = setting.parse(given);
       if (value === undefined) return ui.warn(`  Not a valid value for ${key} (${setting.help})`);
       await apply(key, value);
-      ui.notice(`  ${key} = ${value} (saved)`);
+      ui.notice(`  ${key} = ${setting.telegram ? shownValue(key, config) : value} (saved)`);
+      if (setting.telegram) ui.notice('  Start `seeker gateway` in the project folder to use it; one that is already running has to be restarted.');
       return;
     }
 
@@ -1203,11 +1212,11 @@ export async function runPhoneCommand(input, ctx) {
       return void ctx.settings(
         Object.keys(SETTINGS)
           // numCtx and host are Ollama's: a cloud model's context is its own, and a tap on 8192 would cap it there.
-          .filter((k) => k !== 'model' && ((k !== 'host' && k !== 'numCtx') || (k === 'numCtx' && agent.provider?.kind === 'ollama')))
+          .filter((k) => k !== 'model' && !SETTINGS[k].terminalOnly && ((k !== 'host' && k !== 'numCtx') || (k === 'numCtx' && agent.provider?.kind === 'ollama')))
           .map((k) => ({ key: k, value: shown(config[k]), help: SETTINGS[k].help, options: (CHOICES[k] ?? []).map(shown) })),
       );
     }
-    if (!key || !valueParts.length) return ui.notice(`  /config <setting> <value>. Settings: ${Object.keys(SETTINGS).filter((k) => k !== 'model').join(', ')}. The app’s Settings tab has them too.`);
+    if (!key || !valueParts.length) return ui.notice(`  /config <setting> <value>. Settings: ${Object.keys(SETTINGS).filter((k) => k !== 'model' && !SETTINGS[k].terminalOnly).join(', ')}. The app’s Settings tab has them too.`);
     if (key === 'model') return ui.notice(`  ${PHONE_ELSEWHERE.model}`);
     ctx.configure(key, valueParts.join(' '));
     return ui.notice(`  ${key} = ${valueParts.join(' ')} (saved)`);
