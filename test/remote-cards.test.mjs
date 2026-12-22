@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { cardThumb } from '../src/images.mjs';
 import { keepRecentPreviews } from '../src/remote.mjs';
-import { cardFacts, mediaDuration } from '../src/transfer.mjs';
+import { CARD_TEXT_BYTES, cardFacts, filesNamed, mediaDuration } from '../src/transfer.mjs';
 
 const box = (type, ...body) => {
   const data = Buffer.concat(body);
@@ -73,6 +73,25 @@ test('cards: facts for a card add the change time, a video length and a picture,
   assert.deepEqual(asked, ['clip.mp4'], 'a zip is not given a picture');
   const gone = await cardFacts({ name: 'g.pdf', mime: 'application/pdf', bytes: 2, file: path.join(dir, 'gone.pdf') }, async () => null);
   assert.equal('modified' in gone, false, 'a file that went is not given a date');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('cards: a reply naming a short text file offers it with its words, so a caption copies in one tap', async () => {
+  const dir = scratch();
+  const caption = path.join(dir, 'ep12-caption.txt');
+  fs.writeFileSync(caption, 'Bahasa rahasia di chat Mama 📱\n#hariibu #fyp\n');
+  const long = path.join(dir, 'long.txt');
+  fs.writeFileSync(long, 'x'.repeat(CARD_TEXT_BYTES + 1));
+  const odd = path.join(dir, 'odd.txt');
+  fs.writeFileSync(odd, Buffer.from([0x61, 0, 0x62]));
+  const named = filesNamed(`Caption: ${caption}, also ${long} and \`${odd}\`.`, dir);
+  assert.deepEqual(named.map((f) => f.name).sort(), ['ep12-caption.txt', 'long.txt', 'odd.txt']);
+  const facts = await Promise.all(named.map((f) => cardFacts(f, async () => assert.fail('text gets no picture'))));
+  const by = Object.fromEntries(facts.map((f) => [f.name, f]));
+  assert.equal(by['ep12-caption.txt'].mime, 'text/plain');
+  assert.equal(by['ep12-caption.txt'].text, 'Bahasa rahasia di chat Mama 📱\n#hariibu #fyp\n', 'the words come as they are');
+  assert.equal('text' in by['long.txt'], false, 'a long one is opened, not carried on the card');
+  assert.equal('text' in by['odd.txt'], false, 'one that is not text inside carries nothing');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

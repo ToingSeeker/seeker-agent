@@ -2221,19 +2221,36 @@ function fileRow(given, src, dir = 'down') {
   const facts = [typeName(f.mime, f.name), Number.isFinite(f.bytes) ? fileSize(f.bytes) : f.size].filter(Boolean).join(' · ');
   const folder = folderOf(f.file);
   const open = src ? () => openFile(src, f) : () => fileFacts(f);
+  // A short text file (a caption, a prompt) comes with its words: they show on the card and copy with one tap.
+  const words = typeof f.text === 'string' && f.text.trim() ? f.text : null;
   return liveCard(src?.where ?? null, () =>
     h(
       'div',
-      { class: `frow ${dir}` },
+      { class: `frow ${dir}${words ? ' words' : ''}` },
       h(
         'button',
         { type: 'button', class: 'fopen', 'aria-label': `Open ${f.name}, ${facts}`, title: f.name, onclick: open },
         fileThumb(f),
         h('span', { class: 'fmain' }, h('span', { class: 'fname' }, h('span', { class: 'stem' }, stem), ext && h('span', { class: 'ext' }, ext)), h('span', { class: 'fmeta' }, facts), folder && h('span', { class: 'ffolder' }, h('span', { class: 'ico', icon: 'folder' }), folder)),
       ),
+      words && copyWords(words, f.name),
       src ? fileAction(src) : h('span', { class: 'fact still', 'aria-hidden': 'true' }, h('span', { class: 'ico', icon: dir === 'up' ? 'upload' : 'download' })),
+      words && h('button', { type: 'button', class: 'fsnip', 'aria-label': `Open ${f.name}`, onclick: open }, h('span', {}, words.trim())),
     ),
   );
+}
+
+/** Copies a text file's words, as they are, and says so on the button for a moment. */
+function copyWords(words, name) {
+  const button = h('button', { type: 'button', class: 'fact copy', 'aria-label': `Copy the text of ${name}` }, h('span', { class: 'ico', icon: 'copy' }));
+  button.onclick = async () => {
+    if (!(await copyText(words))) return toast('Could not copy. Open the file and press and hold the text instead.');
+    toast('Copied.');
+    button.classList.add('saved');
+    button.replaceChildren(h('span', { class: 'ico', icon: 'check' }));
+    setTimeout(() => button.isConnected && (button.classList.remove('saved'), button.replaceChildren(h('span', { class: 'ico', icon: 'copy' }))), 1500);
+  };
+  return button;
 }
 
 /**
@@ -2484,6 +2501,22 @@ function previewInner(file, meta, holder) {
   return fileLogo(file.name, file.size);
 }
 
+/**
+ * Copies a text file shown here. The file is handed to the clipboard as it is, inside the tap: reading
+ * it first would end the tap, and iOS then refuses to copy.
+ */
+async function copyFileText(file) {
+  let ok = false;
+  try {
+    if (window.ClipboardItem && navigator.clipboard?.write) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([file], { type: 'text/plain' }) })]);
+      ok = true;
+    }
+  } catch {}
+  if (!ok) ok = await copyText(await file.text());
+  toast(ok ? 'Copied.' : 'Could not copy. Press and hold the text instead.');
+}
+
 /** A file shown as what it is: its extension in a large tile, the name and the size under it. */
 function fileLogo(name, bytes, extra = null) {
   const kind = fileKind(name);
@@ -2527,6 +2560,7 @@ function previewMenu(meta, shown) {
     h('div', { class: 'grip' }),
     h('div', { class: 'fpv-menu-head' }, h('span', { class: `fpv-tile t-${fileKind(meta.name).tone}`, icon: kind === 'image' ? 'image' : kind === 'video' ? 'play' : kind === 'audio' ? 'wave' : 'file' }), h('div', { class: 'fpv-title' }, h('b', { class: 'fname' }, meta.name), h('span', { class: 'fpv-facts' }, previewFacts(meta)))),
     shown && item(kind === 'image' || kind === 'video' ? 'image' : 'folder', saveLabel(kind, shown.file), () => saveFile(shown.file, previewUrl)),
+    kind === 'text' && shown && item('copy', 'Copy text', () => copyFileText(shown.file)),
     meta.file && item('talk', 'Ask SEEKER about this file', () => askAbout(meta.file)),
     meta.file && item('copy', 'Copy path on Mac', copy, folderOf(meta.file)),
     h(

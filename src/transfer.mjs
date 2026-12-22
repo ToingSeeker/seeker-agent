@@ -21,8 +21,11 @@ export const TRANSFER_TYPES = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
   '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
-  '.pdf': 'application/pdf', '.zip': 'application/zip', '.srt': 'text/plain',
+  '.pdf': 'application/pdf', '.zip': 'application/zip', '.srt': 'text/plain', '.txt': 'text/plain',
 };
+
+/** A text file this small comes with its words on its card, so the phone can copy them with one tap. */
+export const CARD_TEXT_BYTES = 16 * 1024;
 
 export const INBOX = path.join(os.homedir(), 'Downloads', 'SEEKER');
 /** The one place plan mode may write: mockups and sketches to look at, never the project itself. */
@@ -226,7 +229,8 @@ export function mediaDuration(file) {
 
 /**
  * What a card on the phone shows of an offered file besides its name: when it last changed, how long
- * a video plays, and a small picture of it when `thumb` makes one. Each is left out when unknown.
+ * a video plays, a small picture of it when `thumb` makes one, and the words of a short text file
+ * (a caption, a prompt) to copy. Each is left out when unknown.
  */
 export async function cardFacts(f, thumb) {
   const facts = { ...f };
@@ -240,6 +244,12 @@ export async function cardFacts(f, thumb) {
   if (/^(image|video)\/|^application\/pdf$/.test(f.mime)) {
     const data = await thumb(f.file);
     if (data) facts.thumb = data;
+  }
+  if (f.mime === 'text/plain' && f.bytes > 0 && f.bytes <= CARD_TEXT_BYTES) {
+    try {
+      const text = fs.readFileSync(f.file, 'utf8');
+      if (!text.includes('\0')) facts.text = text;
+    } catch {}
   }
   return facts;
 }
