@@ -13,6 +13,7 @@ import { Permissions } from '../src/permissions.mjs';
 import { createProvider } from '../src/providers.mjs';
 import { CRON_DIR, readJobs, recordRun } from '../src/cron.mjs';
 import { RemoteDaemon, deriveKeys, seal, unseal } from '../src/remote.mjs';
+import { unsealChunk } from '../src/transfer.mjs';
 
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)));
 const until = async (check, ms = 5000) => {
@@ -182,6 +183,39 @@ test('remote: the phone lists, creates, pauses, runs and reads scheduled jobs', 
   }
   assert.equal(events.filter((e) => e.t === 'cron_read').length, 1);
 
+  // A reply that names files (a video made by the job, its subtitles) shows them as cards, and the phone
+  // can download one by naming the run and its place in the list, never a path.
+  const job = readJobs().find((j) => j.id === made.job);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-schedule-out-'));
+  const subs = path.join(outside, 'ep12.srt');
+  fs.writeFileSync(subs, '1\n00:00:00,000 --> 00:00:01,000\nHalo\n');
+  fs.writeFileSync(path.join(job.workdir, 'ep12.zip'), 'zip');
+  const named = recordRun(job, { reply: `Done.\n\n${subs}\n\`ep12.zip\` (in the folder)\n/etc/hosts\n${path.join(outside, 'gone.mp4')}`, now: new Date(Date.now() + 1000) });
+  from = events.length;
+  await send({ action: 'read', job: made.job, file: path.basename(named) });
+  const read = await after(from, (e) => e.t === 'cron_read' && e.file === path.basename(named));
+  assert.deepEqual(read.files.map((f) => [f.name, f.mime, f.file]), [['ep12.zip', 'application/zip', path.join(job.workdir, 'ep12.zip')], ['ep12.srt', 'text/plain', subs]]);
+  from = events.length;
+  await send({ action: 'download', job: made.job, file: path.basename(named), index: 1, req: 'run-file-1', path: '/etc/hosts' });
+  const offer = await after(from, (e) => e.t === 'download' && e.req === 'run-file-1');
+  assert.deepEqual([offer.error, offer.name, offer.bytes, offer.chunks], [undefined, 'ep12.srt', fs.statSync(subs).size, 1], 'a path sent along is ignored');
+  let piece;
+  while (!piece) {
+    const res = await fetch(`${url}/api/chunk?id=run-file-1&n=0`, { headers });
+    if (res.status === 200) piece = unsealChunk(key, 'run-file-1', 0, (await res.json()).c);
+  }
+  assert.equal(piece.toString(), fs.readFileSync(subs, 'utf8'), 'the phone gets the file itself');
+  // A place past the list, a run that is not saved, a file gone since: nothing is sent.
+  for (const [file, index, req] of [[path.basename(named), 5, 'run-file-2'], ['2020-01-01T00-00-00-000Z.md', 0, 'run-file-3'], [done.file, 0, 'run-file-4']]) {
+    from = events.length;
+    await send({ action: 'download', job: made.job, file, index, req });
+    assert.match((await after(from, (e) => e.t === 'download' && e.req === req)).error, /no longer be downloaded/, req);
+  }
+  fs.rmSync(subs);
+  from = events.length;
+  await send({ action: 'download', job: made.job, file: path.basename(named), index: 1, req: 'run-file-5' });
+  assert.match((await after(from, (e) => e.t === 'download' && e.req === 'run-file-5')).error, /no longer be downloaded/, 'a file deleted since is not offered');
+
   // A failed run is reported as an error, under the kind of notification a phone chooses for errors.
   await daemon.cronDone({ job: jobs[1], reply: '', error: 'its folder is gone', silent: false, file: null });
   assert.equal(notified.at(-1).kind, 'error');
@@ -211,6 +245,9 @@ test('phone app: the Schedule tab, its link from a notification, and a job that 
   // The confirmation comes first, and `confirmed` is only ever what was ticked and then agreed to.
   assert.match(create, /if \(changes\.checked && !confirm\([^]*\)\) return;[^]*command\('cron', \{ action: 'create'/);
   assert.match(create, /changes: changes\.checked, confirmed: changes\.checked/);
+  // A run's files are cards under its reply, fetched by run and place in the list.
+  assert.match(fn('showRun'), /offered\(files, \{ job, run: file \}\)/);
+  assert.match(fn('askForFile'), /src\.job \? command\('cron', \{ action: 'download', job: src\.job, file: src\.run, index: src\.index, req \}/);
   // Replies replayed from the relay's log open nothing: only the one this phone just asked for.
   assert.match(app, /case 'cron_read':\s*\n[^\n]*\n\s*if \(state\.cron\.reading\?\.key === `\$\{event\.job\}\/\$\{event\.file\}` && Date\.now\(\) - state\.cron\.reading\.at < 30_000\)/);
   assert.match(app, /case 'cron_created':\s*\n\s*if \(state\.cron\.making && event\.key === state\.cron\.making\)/);

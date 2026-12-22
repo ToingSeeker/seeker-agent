@@ -727,7 +727,10 @@ Matikan dengan `--no-checkpoints` atau `/config checkpoints off`.
   tanpa SEEKER terbuka, suruh penjadwal sistem memanggil `seeker cron tick` tiap menit. `/cron` untuk melihat,
   menjeda, dan menghapusnya; tab **Schedule** di HP juga bisa. `/cron changes <id> on|off` (atau ketuk
   **Read-only** di layar job di HP) mengatur apakah job boleh mengubah file; menyalakannya selalu minta konfirmasi.
-  Run yang punya aksi ditolak dilaporkan gagal, lengkap dengan tempat mengubah setelan itu.
+  Run read-only yang punya aksi ditolak dilaporkan gagal, lengkap dengan tempat mengubah setelan itu. Run yang
+  boleh mengubah file dan tetap menjawab dilaporkan selesai, dengan catatan berapa aksi yang ditolak (dan tetap
+  dikirim walau balasannya [SILENT]). Video dan file lain yang disebut balasan run tampil sebagai kartu di layar
+  Schedule HP, dan bisa diunduh seperti file di chat.
 - **Beberapa pembantu sekaligus.** Tool `task` bisa membagikan sampai 20 pekerjaan dalam satu panggilan, masing-masing
   ke satu agen pembantu dengan konteksnya sendiri. `/config maxHelpers <n>` menentukan berapa yang jalan berdampingan
   (1 sampai 20, bawaan 20); sisanya menunggu giliran, dan laporannya kembali sesuai urutan pekerjaan diberikan.

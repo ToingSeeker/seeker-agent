@@ -164,7 +164,7 @@ test('a due job runs in a fresh session that cannot ask, schedule or change file
   assert.equal((await strict.check({ name: 'cronjob_manage', risk: 'learn' }, { action: 'list' })).ok, true);
 });
 
-test('a job that may change files writes in its folder; what still needs approval fails the run, without --yolo', async () => {
+test('a job that may change files writes in its folder; what still needs approval is a note on a run that answered, without --yolo', async () => {
   reset();
   const requests = [];
   const outside = path.join(os.tmpdir(), `seeker-cron-outside-${process.pid}.txt`);
@@ -194,13 +194,34 @@ test('a job that may change files writes in its folder; what still needs approva
   assert.equal(fs.readFileSync(path.join(folder, 'ep12', 'lines.json'), 'utf8'), '[]');
   assert.equal(readJobs()[0].last_status, 'ok');
 
+  // Its work is in its folder; a refused extra (a note elsewhere, a copy outside) does not make it a failure,
+  // but it is said: on the run, on the job, in the saved reply, and the run is delivered even if [SILENT].
+  replies.push(
+    [{ message: { content: '', tool_calls: [{ function: { name: 'write_file', arguments: { path: outside, content: 'x' } } }] } }, { done: true }],
+    [{ message: { content: '[SILENT]' }, done: true }],
+  );
   const [refused] = await tick({ config, info, now: new Date(now.getTime() + 7_400_000) });
-  server.close();
+  const note = `1 action was refused: risky commands and files outside ${folder} need someone to approve them`;
   assert.equal(fs.existsSync(outside), false);
-  assert.equal(refused.error, `1 action was refused: risky commands and files outside ${folder} need someone to approve them`);
+  assert.equal(refused.error, null);
+  assert.equal(refused.note, note);
+  assert.equal(refused.reply, 'Could not write outside.');
   assert.match(requests[3].messages.at(-1).content, /^Refused: this scheduled run has nobody to approve it/);
   assert.doesNotMatch(requests[3].messages.at(-1).content, /--yolo/);
-  assert.equal(readJobs()[0].last_status, 'error');
+  assert.equal(readJobs()[0].last_status, 'ok');
+  assert.equal(readJobs()[0].last_note, note);
+  assert.match(fs.readFileSync(refused.file, 'utf8'), new RegExp(`^# kartun\\n\\n.* · ok · note: 1 action was refused: .*\\n\\nCould not write outside\\.\\n$`));
+  assert.equal(listRuns(readJobs()[0].id)[0].ok, true);
+
+  const [quiet] = await tick({ config, info, now: new Date(now.getTime() + 11_100_000) });
+  assert.equal(quiet.note, note);
+  assert.equal(quiet.silent, false, 'a refusal is reported even when the reply asks for silence');
+
+  // A clean run clears the note.
+  replies.push([{ message: { content: 'All good.' }, done: true }]);
+  await tick({ config, info, now: new Date(now.getTime() + 14_800_000) });
+  server.close();
+  assert.equal(readJobs()[0].last_note, null);
 });
 
 test('a job that may change files is agreed to every time, and the question shows everything that will run', async () => {

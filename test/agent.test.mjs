@@ -206,3 +206,28 @@ test('each reply is counted in the usage ledger under its provider and model', a
   assert.deepEqual([after.input - before.input, after.output - before.output, after.replies - before.replies], [70, 7, 1]);
   assert.equal(after.local, true, 'a model on this machine is marked local');
 });
+
+test('text after a tool inside one long request (as Claude Code streams it) is kept as a new paragraph', async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-paragraph-'));
+  const chunks = [
+    { message: { content: 'Checking the series.' } },
+    { activity: { kind: 'start', id: 't1', name: 'Bash', input: { command: 'ls' } } },
+    { activity: { kind: 'end', id: 't1', ok: true, output: 'ep01' } },
+    { message: { content: 'VO done.' } },
+    { activity: { kind: 'start', id: 't2', name: 'Bash', input: { command: 'ls' } } },
+    { activity: { kind: 'end', id: 't2', ok: true, output: 'ep01' } },
+    { message: { content: '\n\nAlready apart.' } },
+    { message: { content: ' Same step.' } },
+    { done: true },
+  ];
+  const provider = { kind: 'claude-code', async *chat() { yield* chunks; }, describe: async () => ({ tools: true }) };
+  const shown = [];
+  const ui = new Proxy({}, { get: (_, key) => (key === 'answerStream' ? () => ({ push: (t) => shown.push(t), flush() {} }) : key === 'c' ? new Proxy({}, { get: () => (t) => t }) : () => {}) });
+  const agent = new Agent({ config: { ...DEFAULTS, model: 'm', bundledSkills: false, review: false }, ui, permissions: new Permissions({ mode: 'auto', cwd, ask: null }), provider, info: { tools: true, thinking: false, context: 64_000 }, cwd });
+  agent.allowReview = false;
+  await agent.runTurn('Make the episode.');
+  const reply = [...agent.messages].reverse().find((m) => m.role === 'assistant' && m.content?.trim()).content;
+  assert.equal(reply, 'Checking the series.\n\nVO done.\n\nAlready apart. Same step.');
+  // What the screen is sent is unchanged: it separates blocks itself.
+  assert.equal(shown.join(''), 'Checking the series.VO done.\n\nAlready apart. Same step.');
+});

@@ -1575,6 +1575,12 @@ export class RemoteDaemon {
     if (typeof offered?.file !== 'string' || !path.isAbsolute(offered.file) || !offered.mime) return fail('That file can no longer be downloaded.');
     // A file listed under a message the phone sent comes back only from the inbox it was saved in.
     if (item.kind === 'user' && !inside(this.inbox, offered.file)) return fail('That file can no longer be downloaded.');
+    return this.#sendOffered(req, offered, workspace.name);
+  }
+
+  /** Sends the phone a file that was offered to it, in pieces through the relay; `label` says where in the log. */
+  async #sendOffered(req, offered, label) {
+    const fail = (error) => this.send({ t: 'download', req, error });
     let stat;
     try {
       stat = fs.statSync(offered.file);
@@ -1586,9 +1592,9 @@ export class RemoteDaemon {
     this.send({ t: 'download', req, name: offered.name, mime: offered.mime, bytes: stat.size, chunks });
     try {
       await sendFile({ url: this.url, headers: this.#headers(), key: this.keys.key, id: req, file: offered.file });
-      this.log(`${workspace.name} → ${offered.name} (${kilobytes(stat.size)})`);
+      this.log(`${label} → ${offered.name} (${kilobytes(stat.size)})`);
     } catch (err) {
-      this.log(`${workspace.name}: ${err.message}`);
+      this.log(`${label}: ${err.message}`);
     }
   }
 
@@ -1623,6 +1629,7 @@ export class RemoteDaemon {
       last: j.last_run_at ?? null,
       status: j.last_status ?? null,
       error: j.last_error ? String(j.last_error).slice(0, 300) : null,
+      note: j.last_note ? String(j.last_note).slice(0, 300) : null,
       runs: j.repeat?.completed ?? 0,
       times: j.repeat?.times ?? null,
       folder: tildify(j.workdir ?? ''),
@@ -1642,6 +1649,12 @@ export class RemoteDaemon {
    * one in an open project, and read the replies its runs left. Saved runs are named by job id and
    * file name only, and cron.mjs reads nothing but its own output folder through them.
    */
+  /** The files a saved run's reply names that can go to the phone; a relative name is read from the job's folder. */
+  #runFiles(cron, id, text) {
+    const reply = String(text).split('\n').slice(3).join('\n'); // past "# name" and the status line
+    return filesNamed(reply, cron.readJobs().find((j) => j.id === id)?.workdir ?? os.homedir());
+  }
+
   async #cron(command, workspace) {
     const cron = await import('./cron.mjs');
     const action = String(command.action ?? 'list');
@@ -1703,7 +1716,20 @@ export class RemoteDaemon {
         const file = String(command.file ?? '');
         const text = cron.readRun(id, file);
         if (text == null) throw new Error('That reply is no longer on the Mac.');
-        return this.send({ t: 'cron_read', job: id, file, text });
+        // Videos and other files the reply names come as cards, as under an answer in a chat.
+        const files = this.#runFiles(cron, id, text);
+        const rich = await Promise.all(files.map((f) => cardFacts(f, cardThumb))).catch(() => files);
+        return this.send({ t: 'cron_read', job: id, file, text, ...(rich.length ? { files: rich } : {}) });
+      }
+      case 'download': {
+        // The phone names the run and the file's place in its list, never a path: the reply is read again
+        // here, so only a file that run's reply named can be downloaded.
+        const req = String(command.req ?? '');
+        if (!FILE_ID.test(req)) return;
+        const text = cron.readRun(id, String(command.file ?? ''));
+        const offered = text == null ? null : this.#runFiles(cron, id, text)[Number(command.index)];
+        if (!offered) return this.send({ t: 'download', req, error: 'That file can no longer be downloaded.' });
+        return void this.#sendOffered(req, offered, `schedule · ${cron.readJobs().find((j) => j.id === id)?.name ?? id}`).catch((err) => this.log(`download: ${err.message}`));
       }
       default:
         return;
@@ -1718,10 +1744,10 @@ export class RemoteDaemon {
     if (!result?.job) return;
     const cron = await import('./cron.mjs');
     this.#sendCron(cron);
-    this.send({ t: 'cron_done', job: result.job.id, name: result.job.name, file: result.file ? path.basename(result.file) : null, error: result.error ?? null, silent: result.silent === true });
+    this.send({ t: 'cron_done', job: result.job.id, name: result.job.name, file: result.file ? path.basename(result.file) : null, error: result.error ?? null, note: result.note ?? null, silent: result.silent === true });
     if (result.silent) return;
-    this.log(`schedule · ${result.job.name}: ${result.error ? `failed (${result.error})` : 'done'}`);
-    return this.notify({ title: `Scheduled: ${result.job.name}`, body: brief(result.error ? `Failed: ${result.error}` : result.reply), url: `/#v=job:${result.job.id}`, tag: `cron-${result.job.id}` }, result.error ? 'error' : 'done');
+    this.log(`schedule · ${result.job.name}: ${result.error ? `failed (${result.error})` : result.note ? `done (${result.note})` : 'done'}`);
+    return this.notify({ title: `Scheduled: ${result.job.name}`, body: brief(result.error ? `Failed: ${result.error}` : result.note ? `Done, but ${result.note}. ${result.reply}` : result.reply), url: `/#v=job:${result.job.id}`, tag: `cron-${result.job.id}` }, result.error ? 'error' : 'done');
   }
 
   // ── the project checklist (checklist.mjs), seen and ticked from the phone ──

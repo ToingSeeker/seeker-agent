@@ -329,16 +329,16 @@ export function isSilent(reply) {
   return !lines.length || token(lines[0]) || token(lines.at(-1));
 }
 
-/** Saves a run's reply and status. Returns the file the reply was written to. */
-export function recordRun(job, { reply, error = null, now = new Date() }) {
+/** Saves a run's reply and status ("ok", "ok · note: …" or "failed: …"). Returns the file the reply was written to. */
+export function recordRun(job, { reply, error = null, note = null, now = new Date() }) {
   const dir = path.join(CRON_DIR, 'output', job.id);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${now.toISOString().replace(/[:.]/g, '-')}.md`);
-  fs.writeFileSync(file, `# ${job.name}\n\n${now.toISOString()} · ${error ? `failed: ${error}` : 'ok'}\n\n${reply || '(no reply)'}\n`);
+  fs.writeFileSync(file, `# ${job.name}\n\n${now.toISOString()} · ${error ? `failed: ${error}` : note ? `ok · note: ${note}` : 'ok'}\n\n${reply || '(no reply)'}\n`);
   const jobs = readJobs();
   const stored = jobs.find((j) => j.id === job.id);
   if (stored) {
-    Object.assign(stored, { last_status: error ? 'error' : 'ok', last_error: error, last_run_at: now.toISOString() }); // a run started by hand counts too
+    Object.assign(stored, { last_status: error ? 'error' : 'ok', last_error: error, last_note: error ? null : note, last_run_at: now.toISOString() }); // a run started by hand counts too
     writeJobs(jobs);
   }
   return file;

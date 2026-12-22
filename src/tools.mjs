@@ -1149,7 +1149,7 @@ export const TOOLS = [
         if (!ctx.cronRun) throw new ToolError('A job can only be run by hand from an interactive session.');
         const result = await ctx.cronRun(String(args.job_id ?? ''));
         if (!result) throw new ToolError(`No job with id "${args.job_id ?? ''}". List the jobs first.`);
-        return { output: JSON.stringify({ success: !result.error, error: result.error, reply: result.reply, saved_to: result.file }, null, 1), note: result.error ? 'failed' : 'ran' };
+        return { output: JSON.stringify({ success: !result.error, error: result.error, note: result.note ?? undefined, reply: result.reply, saved_to: result.file }, null, 1), note: result.error ? 'failed' : 'ran' };
       }
       const result = manageJobs(args, { cwd: ctx.cwd });
       ctx.cronChanged?.();

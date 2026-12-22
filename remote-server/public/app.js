@@ -414,7 +414,7 @@ function apply(event) {
       state.cron.runs.delete(event.job);
       state.cron.runsAsked = null;
       if (state.view.name === 'job' && state.view.id === event.job) (state.cron.runsAsked = event.job), command('cron', { action: 'runs', job: event.job }, { quiet: true });
-      if (asked && Date.now() - asked < 30 * 60_000) toast(event.error ? `${event.name} failed: ${event.error}` : event.silent ? `${event.name}: nothing to report.` : `${event.name} finished. Its reply is under Replies.`);
+      if (asked && Date.now() - asked < 30 * 60_000) toast(event.error ? `${event.name} failed: ${event.error}` : event.note ? `${event.name} finished, but ${event.note}.` : event.silent ? `${event.name}: nothing to report.` : `${event.name} finished. Its reply is under Replies.`);
       break;
     }
     case 'pong': {
@@ -2067,7 +2067,9 @@ function askForFile(src, record) {
     const req = transferId();
     const timer = setTimeout(() => downloads.delete(req) && reject(new Error('Your Mac did not send the file. Try again.')), 60_000);
     downloads.set(req, { resolve, reject, timer, record });
-    command('download', { ws: src.ws, item: src.item, index: src.index, req }, { quiet: true }).then((sent) => sent || (clearTimeout(timer), downloads.delete(req), reject(new Error('Mac disconnected. Retry when connected.'))));
+    // A file under a scheduled run's reply is asked of the job's runs; any other, of the answer in its chat.
+    const asked = src.job ? command('cron', { action: 'download', job: src.job, file: src.run, index: src.index, req }, { quiet: true }) : command('download', { ws: src.ws, item: src.item, index: src.index, req }, { quiet: true });
+    asked.then((sent) => sent || (clearTimeout(timer), downloads.delete(req), reject(new Error('Mac disconnected. Retry when connected.'))));
   });
 }
 
@@ -2234,11 +2236,14 @@ function fileRow(given, src, dir = 'down') {
   );
 }
 
-/** The files an answer offers: one row alone, or several under GENERATED FILES with their count and size. */
+/**
+ * The files an answer offers: one row alone, or several under GENERATED FILES with their count and size.
+ * `from` is { ws, item } for an answer in a chat, or { job, run } for a scheduled run's reply.
+ */
 function offered(files, from) {
   if (!Array.isArray(files) || !files.length) return null;
   loadKept();
-  const rows = files.map((f, index) => fileRow(f, { kind: 'download', ws: from.ws, item: from.item, index, name: f.name, where: f.file, bytes: f.bytes, mime: f.mime }));
+  const rows = files.map((f, index) => fileRow(f, { kind: 'download', ...from, index, name: f.name, where: f.file, bytes: f.bytes, mime: f.mime }));
   if (rows.length === 1) return h('div', { class: 'fgroup single' }, rows);
   return h('section', { class: 'fgroup', 'aria-label': 'Generated files' }, h('div', { class: 'fghead' }, h('span', { class: 'ico', icon: 'file' }), h('span', {}, h('span', { class: 'fgtitle' }, 'GENERATED FILES'), h('span', { class: 'fgsub' }, filesSummary(files, fileSize)))), h('div', { class: 'fglist' }, rows));
 }
@@ -3471,7 +3476,7 @@ function jobView(job) {
     h(
       'div',
       { class: 'group' },
-      row('pulse', 'State', word, { tone, sub: job.status === 'error' && job.error ? `Last run failed: ${job.error}` : null }),
+      row('pulse', 'State', word, { tone, sub: job.status === 'error' && job.error ? `Last run failed: ${job.error}` : job.note ? `Last run done, but ${job.note}` : null }),
       row('clock', 'Next run', job.enabled ? moment(job.next) : '—'),
       row('timer', 'Last run', job.last ? moment(job.last) : 'Not yet', { sub: job.times ? `${job.runs} of ${job.times} scheduled runs` : null }),
       row('folder', 'Runs in', null, { sub: job.folder }),
@@ -3502,16 +3507,18 @@ function openRun(job, run) {
   command('cron', { action: 'read', job: job.id, file: run.file }).then((ok) => ok && toast('Opening…'));
 }
 
-/** A saved reply: "# name", "<time> · ok|failed: …", then what the run answered. */
-function showRun({ text }) {
+/** A saved reply: "# name", "<time> · ok|ok · note: …|failed: …", then what the run answered, and the files it named. */
+function showRun({ text, job, file, files }) {
   const [, title = 'Reply', status = '', body = text] = /^# (.*)\n\n(.*)\n\n([\s\S]*)$/.exec(String(text).trimEnd() + '\n') ?? [];
   const reply = body.trim();
   const failed = / · failed: /.test(status);
+  const note = !failed && status.includes(' · note: ') ? status.split(' · note: ')[1] : '';
   const when = status.split(' · ')[0];
   sheet(
     title,
-    h('p', { class: `muted small${failed ? ' run-failed' : ''}` }, `${moment(when)}${failed ? ` · ${status.split(' · failed: ')[1]}` : ''}`),
+    h('p', { class: `muted small${failed ? ' run-failed' : note ? ' run-note' : ''}` }, `${moment(when)}${failed ? ` · ${status.split(' · failed: ')[1]}` : note ? ` · done, but ${note}` : ''}`),
     h('div', { class: 'prose job-reply' }, prose(reply)),
+    offered(files, { job, run: file }),
     h('div', { class: 'actions even' }, h('button', { class: 'btn', onclick: async () => toast((await copyText(reply)) ? 'Copied.' : 'Could not copy. Press and hold the text instead.') }, h('span', { icon: 'copy' }), 'Copy reply'), h('button', { class: 'btn quiet', onclick: closeSheet }, 'Close')),
   );
   $('toast').hidden = true; // "Opening…" has been answered
