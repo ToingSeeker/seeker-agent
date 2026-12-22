@@ -1,6 +1,7 @@
 // Runs scheduled jobs (see cron.mjs): each in a fresh session of its own, with
-// nobody to ask, so it may read freely but changes files only if the job was
-// created with that allowed, and never runs a risky command.
+// nobody to ask, so it may read freely but changes files only if the job allows
+// it, and never runs a risky command. A run that had something refused is
+// recorded as failed, saying where the job's setting is changed.
 import fs from 'node:fs';
 import { Agent } from './agent.mjs';
 import { isSilent, jobPrompt, readJobs, recordRun, takeDueJobs } from './cron.mjs';
@@ -11,6 +12,23 @@ import { loadSkills } from './skills.mjs';
 // What a job's session never gets: it must not schedule more jobs, wait for an answer, or
 // write to memory and skills with nobody there to see it.
 const WITHHELD = ['cronjob_manage', 'ask_user', 'memory', 'skill_manage'];
+
+// Where the user turns on changes for a job: said to the model when an action is refused, and in the
+// run's error, so the reply points at the setting instead of at --yolo (which a job cannot use).
+const ALLOW_HOW = (job) => `on the phone: Schedule → ${job.name} → May change files; in the terminal: /cron changes ${job.id} on`;
+
+/** What the model is told when an action of this job is refused, since nobody can approve it. */
+export function refusalReason(job) {
+  return job.allow_changes
+    ? 'Refused: this scheduled run has nobody to approve it, and this action needs approval (a risky command, or a file outside the job\'s folder). Do not try another way; finish what you can and say in your reply what was refused.'
+    : `Refused: this scheduled job is read-only, so it cannot write files or run commands that change anything. Do not try another way; finish what you can, and say in your reply that the user can let this job change files (${ALLOW_HOW(job)}).`;
+}
+
+/** The run's error when actions were refused: a run that could not do its work is not a success. */
+export function refusalError(job, count) {
+  const what = `${count} action${count === 1 ? ' was' : 's were'} refused`;
+  return job.allow_changes ? `${what}: risky commands and files outside ${job.workdir} need someone to approve them` : `${what}: the job is read-only. Let it change files ${ALLOW_HOW(job)}`;
+}
 
 /**
  * Runs one job to completion.
@@ -24,7 +42,7 @@ export async function runJob(job, { config, info, now = new Date() }) {
   try {
     if (!fs.existsSync(job.workdir)) throw new Error(`its folder ${job.workdir} no longer exists`);
     // 'auto' still asks about risky commands, and with nobody to ask, those are refused.
-    const permissions = new Permissions({ mode: job.allow_changes ? 'auto' : 'ask', cwd: job.workdir, ask: null });
+    const permissions = new Permissions({ mode: job.allow_changes ? 'auto' : 'ask', cwd: job.workdir, ask: null, unattended: refusalReason(job) });
     const provider = createProvider(config.provider, config);
     const agent = new Agent({ config: { ...config, review: false }, ui: quiet, permissions, provider, info: info ?? (await provider.describe(config.model)), cwd: job.workdir });
     agent.allowReview = false;
@@ -33,6 +51,7 @@ export async function runJob(job, { config, info, now = new Date() }) {
     await agent.runTurn(jobPrompt(job, now, (name) => skills.find((s) => s.name === name)?.body ?? null));
     reply = ([...agent.messages].reverse().find((m) => m.role === 'assistant' && m.content?.trim())?.content ?? '').trim();
     if (errors.length) error = errors.join('; ').replace(/^Error:\s*/, '');
+    else if (permissions.refusals) error = refusalError(job, permissions.refusals);
     else if (!reply) error = 'the model returned nothing';
   } catch (err) {
     error = err.message;

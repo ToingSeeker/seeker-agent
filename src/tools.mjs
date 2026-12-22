@@ -1125,7 +1125,7 @@ export const TOOLS = [
         name: { type: 'string', description: 'A short name for the job.' },
         repeat: { type: 'integer', description: 'How many times to run. Left out: once for a single run, without end for a repeating one.' },
         skills: { type: 'array', items: { type: 'string' }, description: 'Names of skills whose instructions the job should follow.' },
-        allow_changes: { type: 'boolean', description: 'Let the job write and edit files and run ordinary commands in its folder. Default false: it can only read and report.' },
+        allow_changes: { type: 'boolean', description: 'Let the job write and edit files and run ordinary commands in its folder. Default false: it can only read and report, and every write or command that changes something is refused. A job whose work makes or edits files (build, render, generate, commit) needs this set to true; the user is asked to agree.' },
       },
       required: ['action'],
     },

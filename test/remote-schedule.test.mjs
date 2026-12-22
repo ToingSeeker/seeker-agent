@@ -123,6 +123,23 @@ test('remote: the phone lists, creates, pauses, runs and reads scheduled jobs', 
   assert.equal(listed[0].schedule, 'weekdays at 09:00');
   assert.equal(listed[1].changes, true);
 
+  // Letting an existing job change files has to be confirmed on the phone; making it read-only does not.
+  from = events.length;
+  await send({ action: 'changes', job: made.job, on: true });
+  assert.match((await toastAfter(from)).text, /confirmed on the phone/);
+  assert.equal(readJobs()[0].allow_changes, false);
+  from = events.length;
+  await send({ action: 'changes', job: made.job, on: true, confirmed: true });
+  assert.equal((await after(from, (e) => e.t === 'cron' && e.jobs[0].changes)).jobs[0].changes, true);
+  assert.equal(readJobs()[0].allow_changes, true);
+  from = events.length;
+  await send({ action: 'changes', job: made.job, on: false });
+  assert.equal((await after(from, (e) => e.t === 'cron' && !e.jobs[0].changes)).jobs[0].changes, false);
+  assert.equal(readJobs()[0].allow_changes, false);
+  from = events.length;
+  await send({ action: 'changes', job: 'aaaaaaaaaaaa', on: false });
+  assert.match((await toastAfter(from)).text, /no longer on the Mac/);
+
   // Pause and resume.
   from = events.length;
   await send({ action: 'pause', job: made.job });

@@ -3460,6 +3460,12 @@ function jobView(job) {
     render();
   };
   const remove = () => confirm(`Remove “${job.name}”? Its saved replies stay on your Mac.`) && command('cron', { action: 'remove', job: job.id }).then((ok) => ok && (toast('Removed.'), back()));
+  // Letting a job change files is asked here every time, as when one is created (the Mac refuses it unconfirmed).
+  const setChanges = () => {
+    const on = !job.changes;
+    if (on && !confirm(`Let “${job.name}” write and edit files and run ordinary commands in ${job.folder}, by itself, every time it runs? Risky commands are still never run.`)) return;
+    command('cron', { action: 'changes', job: job.id, on, confirmed: on });
+  };
   return [
     top(job.name, job.schedule),
     h(
@@ -3469,7 +3475,7 @@ function jobView(job) {
       row('clock', 'Next run', job.enabled ? moment(job.next) : '—'),
       row('timer', 'Last run', job.last ? moment(job.last) : 'Not yet', { sub: job.times ? `${job.runs} of ${job.times} scheduled runs` : null }),
       row('folder', 'Runs in', null, { sub: job.folder }),
-      row(job.changes ? 'pencil' : 'eye', job.changes ? 'May change files' : 'Read-only', null, { sub: job.changes ? 'It can write and edit files and run ordinary commands in its folder. Risky commands are never run.' : 'It reads and reports; it does not change files.' }),
+      row(job.changes ? 'pencil' : 'eye', job.changes ? 'May change files' : 'Read-only', up ? 'Change' : null, { sub: job.changes ? 'It can write and edit files and run ordinary commands in its folder. Risky commands are never run.' : 'It reads and reports; it does not change files. Tap to let it.', onclick: up ? setChanges : null }),
       job.skills.length > 0 && row('bolt', 'Skills', job.skills.join(', ')),
     ),
     section('PROMPT'),

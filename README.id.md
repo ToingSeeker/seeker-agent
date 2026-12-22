@@ -725,7 +725,9 @@ Matikan dengan `--no-checkpoints` atau `/config checkpoints off`.
   dan tidak pernah menjalankan perintah berisiko. Jawabannya disimpan di `~/.seeker/cron/output` dan ditampilkan di
   sesi yang terbuka (atau dikirim ke HP oleh `seeker remote`). Job berjalan selama SEEKER terbuka; supaya tetap jalan
   tanpa SEEKER terbuka, suruh penjadwal sistem memanggil `seeker cron tick` tiap menit. `/cron` untuk melihat,
-  menjeda, dan menghapusnya; tab **Schedule** di HP juga bisa.
+  menjeda, dan menghapusnya; tab **Schedule** di HP juga bisa. `/cron changes <id> on|off` (atau ketuk
+  **Read-only** di layar job di HP) mengatur apakah job boleh mengubah file; menyalakannya selalu minta konfirmasi.
+  Run yang punya aksi ditolak dilaporkan gagal, lengkap dengan tempat mengubah setelan itu.
 - **Beberapa pembantu sekaligus.** Tool `task` bisa membagikan sampai 20 pekerjaan dalam satu panggilan, masing-masing
   ke satu agen pembantu dengan konteksnya sendiri. `/config maxHelpers <n>` menentukan berapa yang jalan berdampingan
   (1 sampai 20, bawaan 20); sisanya menunggu giliran, dan laporannya kembali sesuai urutan pekerjaan diberikan.

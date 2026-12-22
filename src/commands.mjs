@@ -19,7 +19,7 @@ export const COMMANDS = [
   ['/goal', 'Set a goal SEEKER keeps working on until it is done (/goal pause · resume · clear)'],
   ['/loop', 'Re-run a prompt: /loop 5m check the deploy · /loop <prompt> paces itself (--times N, --until …)'],
   ['/heartbeat', 'Re-enter this session when idle: /heartbeat every 10m <instruction>'],
-  ['/cron', 'Scheduled jobs: list them, pause, resume or remove one'],
+  ['/cron', 'Scheduled jobs: list them, pause, resume or remove one, let one change files'],
   ['/hooks', 'Your shell hooks: see them and approve one to let it run'],
   ['/mods', 'Mods: code of your own that adds commands, a status row, panels and hooks (/mods new <name> · reload)'],
   ['/memory', 'Show what SEEKER remembers across sessions'],
@@ -825,13 +825,28 @@ export async function runCommand(input, ctx) {
         const out = cron.manageJobs({ action, job_id: id }, { cwd: agent.cwd });
         return out.success ? ui.notice(`  Job ${id} ${action === 'remove' ? 'removed' : `${action}d`}.`) : ui.warn(`  ${out.error}`);
       }
+      if (action === 'changes') {
+        const on = rest[2];
+        if (!['on', 'off'].includes(on)) return ui.warn('  /cron changes <id> on|off');
+        const job = cron.readJobs().find((j) => j.id === id);
+        if (!job) return ui.warn(`  No job with id "${id ?? ''}". /cron lists them.`);
+        if (on === 'on') {
+          // The job will change files later with nobody watching: agreed to here, every time.
+          if (!term) return ui.warn('  Letting a job change files is agreed to in the terminal, or on the phone’s Schedule screen.');
+          ui.line(`  ${c.yellow(`"${job.name}" will write and edit files and run ordinary commands in ${job.workdir}, by itself, every time it runs (${job.schedule.display}). Risky commands are still refused.`)}`);
+          const choice = await pickList({ term, ui, title: 'Let this job change files?', items: [{ label: 'No' }, { label: 'Yes, let it change files' }] });
+          if (choice !== 1) return ui.notice('  Left read-only.');
+        }
+        const out = cron.manageJobs({ action: 'update', job_id: id, allow_changes: on === 'on' }, { cwd: agent.cwd });
+        return out.success ? ui.notice(`  ${job.name} is ${on === 'on' ? 'allowed to change files' : 'read-only'} from its next run.`) : ui.warn(`  ${out.error}`);
+      }
       const jobs = cron.readJobs();
       if (!jobs.length) return ui.line(`  ${c.dim('No scheduled jobs. Ask for one in plain words: "every weekday at 9, check the open pull requests and summarise them".')}`);
       for (const j of jobs) {
         ui.line(`  ${c.accent(j.id)}  ${j.name}`);
         ui.line(`    ${c.dim(`${j.schedule.display} · ${j.state}${j.next_run_at ? ` · next ${new Date(j.next_run_at).toLocaleString()}` : ''} · ran ${j.repeat.completed}×${j.last_status === 'error' ? ` · last run failed: ${j.last_error}` : ''}${j.allow_changes ? ' · may change files' : ' · read-only'}`)}`);
       }
-      ui.line(`  ${c.dim('/cron pause <id> · /cron resume <id> · /cron remove <id> · replies are kept in ~/.seeker/cron/output')}`);
+      ui.line(`  ${c.dim('/cron pause <id> · /cron resume <id> · /cron remove <id> · /cron changes <id> on|off · replies are kept in ~/.seeker/cron/output')}`);
       return;
     }
 
@@ -1121,7 +1136,7 @@ export const PHONE_COMMANDS = [
   ['/config', '/config <setting> <value> — e.g. /config permissionMode auto'],
   ['/skills', 'List skills (/skills <word> filters) — run one with /<name>'],
   ['/memory', 'Show what SEEKER remembers across sessions'],
-  ['/cron', 'Scheduled jobs: list them, pause, resume or remove one'],
+  ['/cron', 'Scheduled jobs: list them, pause, resume or remove one, let one change files'],
   ['/goal', 'Set a goal SEEKER keeps working on until it is done'],
   ['/loop', 'Re-run a prompt: /loop 5m check the deploy'],
   ['/heartbeat', 'Re-enter this session when idle: /heartbeat every 10m <instruction>'],
