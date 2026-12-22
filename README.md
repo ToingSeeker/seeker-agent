@@ -185,12 +185,14 @@ it, or **Remove all**; unpairing removes them too. This is the app's own storage
 (open one and tap **Save** for those), and iOS may clear it when the phone runs short of space. What is
 kept is the decrypted file: the app lock hides it but does not encrypt it.
 
-When an answer names a file that exists on the Mac (a video, audio, a picture, a PDF, a zip or `.srt`,
-written as a path, `~/…` or relative to the project), the phone shows it under the answer as a card;
+When an answer names a file that exists on the Mac (a video, audio, a picture, a PDF, a zip, `.srt` or
+`.txt`, written as a path, `~/…` or relative to the project), the phone shows it under the answer as a card;
 several are grouped under **GENERATED FILES** with their count and total size. On macOS each card
 carries a small picture made by Quick Look (a PDF's first page, a frame of a video, the photo) and a
 video its length, read from the file's own header; elsewhere the card shows the kind of file instead.
-The round button on a card saves the file on the phone without opening it: a ring fills with the bytes
+A short text file (up to 16 KB, such as a caption or a prompt) shows its first lines on the card and
+gets a second button that copies all of it in one tap; a longer one copies from **Copy text** in its
+preview's menu. The round button on a card saves the file on the phone without opening it: a ring fills with the bytes
 that have arrived (tap it to cancel), then a check; tap the check to share it. A file gone from the Mac
 shows a warning instead. Tapping the rest of the card opens the preview fullscreen, on black: a picture
 as large as the screen allows (pinch, double-tap and drag zoom it right there, never the app), a PDF in

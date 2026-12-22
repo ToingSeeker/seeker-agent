@@ -3552,6 +3552,32 @@ pre {
   background: var(--sk-surface);
   transition: background var(--sk-motion-fast);
 }
+/* A short text file: Copy beside the download button, and its first lines under the name. */
+.frow.words {
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+  padding-bottom: 8px;
+}
+.fsnip {
+  grid-column: 1 / -1;
+  margin: 0 0 0 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--sk-surface-elevated);
+  color: var(--sk-text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.fsnip > span {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
 .frow:has(.fopen:active) {
   background: var(--sk-surface-hover);
 }

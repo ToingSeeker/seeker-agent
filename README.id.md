@@ -581,12 +581,14 @@ atau Files (buka filenya lalu ketuk **Save** untuk itu), dan iOS bisa mengosongk
 Yang tersimpan adalah file yang sudah didekripsi: kunci aplikasi menyembunyikannya, tapi tidak
 mengenkripsinya.
 
-Kalau jawaban agen menyebut file yang ada di Mac (video, audio, gambar, PDF, zip atau `.srt`, ditulis
+Kalau jawaban agen menyebut file yang ada di Mac (video, audio, gambar, PDF, zip, `.srt` atau `.txt`, ditulis
 sebagai path, `~/…` atau relatif terhadap proyek), HP menampilkannya di bawah jawaban itu sebagai kartu;
 kalau lebih dari satu, kartunya dikelompokkan di bawah **GENERATED FILES** beserta jumlah dan total
 ukurannya. Di macOS tiap kartu membawa gambar kecil buatan Quick Look (halaman pertama PDF, satu frame
 video, atau fotonya), dan video membawa durasinya yang dibaca dari header file itu sendiri; di sistem
-lain kartu menampilkan jenis filenya saja. Tombol bulat di kartu menyimpan file di HP tanpa membukanya:
+lain kartu menampilkan jenis filenya saja. File teks pendek (maks 16 KB, misalnya caption atau prompt)
+menampilkan beberapa baris pertamanya di kartu, dan punya tombol kedua untuk menyalin seluruh isinya
+sekali ketuk; file yang lebih panjang disalin lewat **Copy text** di menu pratinjaunya. Tombol bulat di kartu menyimpan file di HP tanpa membukanya:
 cincinnya terisi sesuai byte yang sudah tiba (ketuk untuk membatalkan), lalu berubah jadi centang;
 ketuk centangnya untuk membagikan file. File yang sudah tidak ada di Mac menampilkan tanda peringatan.
 Ketuk bagian lain kartu untuk membuka pratinjau layar penuh berlatar hitam: gambar
