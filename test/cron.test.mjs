@@ -138,17 +138,21 @@ test('a due job runs in a fresh session that cannot ask, schedule or change file
   const shown = [];
   const [result] = await tick({ config, info, now: later, deliver: (r) => shown.push(r) });
   assert.equal(result.reply, 'Queue is empty; 2 workers up.');
-  assert.equal(result.error, null);
+  // A run that had something refused did not do all its work: it is a failure, saying where to allow changes.
+  const id = readJobs()[0].id;
+  assert.equal(result.error, `1 action was refused: the job is read-only. Let it change files on the phone: Schedule → queue → May change files; in the terminal: /cron changes ${id} on`);
   assert.equal(result.silent, false);
   assert.equal(shown.length, 1);
-  assert.match(fs.readFileSync(result.file, 'utf8'), /^# queue\n\n.* · ok\n\nQueue is empty; 2 workers up\.\n$/);
+  assert.match(fs.readFileSync(result.file, 'utf8'), /^# queue\n\n.* · failed: 1 action was refused: the job is read-only\..*\n\nQueue is empty; 2 workers up\.\n$/);
   assert.ok(result.file.startsWith(path.join(HOME_DIR, 'cron', 'output')));
   assert.equal(fs.existsSync(path.join(cwd, 'hacked.txt')), false, 'a read-only job cannot write');
-  assert.match(requests[1].messages.at(-1).content, /Permission denied/);
+  // The model is told what the job's setting is, not to rerun with --yolo, which a job cannot do.
+  assert.match(requests[1].messages.at(-1).content, /this scheduled job is read-only[\s\S]*\/cron changes [0-9a-f]{12} on/);
+  assert.doesNotMatch(requests[1].messages.at(-1).content, /--yolo/);
   const tools = requests[0].tools.map((t) => t.function.name);
   for (const withheld of ['cronjob_manage', 'ask_user', 'memory', 'skill_manage']) assert.ok(!tools.includes(withheld), withheld);
   assert.match(requests[0].messages[1].content, /^\[This run was started by the schedule, not by a person\.[\s\S]*Check the queue\.$/);
-  assert.equal(readJobs()[0].last_status, 'ok');
+  assert.equal(readJobs()[0].last_status, 'error');
 
   const again = await tick({ config, info, now: new Date(later.getTime() + 3_700_000), deliver: () => {} });
   server.close();
@@ -158,6 +162,45 @@ test('a due job runs in a fresh session that cannot ask, schedule or change file
   const strict = new Permissions({ mode: 'ask', cwd, ask: null });
   assert.equal((await strict.check({ name: 'cronjob_manage', risk: 'learn' }, { action: 'create' })).ok, false);
   assert.equal((await strict.check({ name: 'cronjob_manage', risk: 'learn' }, { action: 'list' })).ok, true);
+});
+
+test('a job that may change files writes in its folder; what still needs approval fails the run, without --yolo', async () => {
+  reset();
+  const requests = [];
+  const outside = path.join(os.tmpdir(), `seeker-cron-outside-${process.pid}.txt`);
+  const replies = [
+    [{ message: { content: '', tool_calls: [{ function: { name: 'write_file', arguments: { path: 'ep12/lines.json', content: '[]' } } }] } }, { done: true }],
+    [{ message: { content: 'Wrote ep12.' }, done: true }],
+    [{ message: { content: '', tool_calls: [{ function: { name: 'write_file', arguments: { path: outside, content: 'x' } } }] } }, { done: true }],
+    [{ message: { content: 'Could not write outside.' }, done: true }],
+  ];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      requests.push(JSON.parse(body));
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      res.end((replies.shift() ?? [{ message: { content: 'x' }, done: true }]).map((c) => JSON.stringify(c)).join('\n'));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const config = { ...DEFAULTS, host: `http://127.0.0.1:${server.address().port}`, provider: 'ollama', model: 'm', bundledSkills: false };
+  const info = { tools: true, thinking: false, context: null };
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-cron-job-'));
+  manageJobs({ action: 'create', schedule: 'every 1h', prompt: 'Make the episode.', name: 'kartun', allow_changes: true }, { cwd: folder, now });
+
+  const [ok] = await tick({ config, info, now: new Date(now.getTime() + 3_700_000) });
+  assert.equal(ok.error, null);
+  assert.equal(fs.readFileSync(path.join(folder, 'ep12', 'lines.json'), 'utf8'), '[]');
+  assert.equal(readJobs()[0].last_status, 'ok');
+
+  const [refused] = await tick({ config, info, now: new Date(now.getTime() + 7_400_000) });
+  server.close();
+  assert.equal(fs.existsSync(outside), false);
+  assert.equal(refused.error, `1 action was refused: risky commands and files outside ${folder} need someone to approve them`);
+  assert.match(requests[3].messages.at(-1).content, /^Refused: this scheduled run has nobody to approve it/);
+  assert.doesNotMatch(requests[3].messages.at(-1).content, /--yolo/);
+  assert.equal(readJobs()[0].last_status, 'error');
 });
 
 test('a job that may change files is agreed to every time, and the question shows everything that will run', async () => {
@@ -223,4 +266,21 @@ test('saved replies are listed newest first and read back by job id and file nam
   const long = readRun(job.id, listRuns(job.id)[0].file);
   assert.ok(long.length < 70_000);
   assert.match(long, /cut short/);
+});
+
+test('/cron changes: off right away, on only with somebody at the terminal to agree', async () => {
+  reset();
+  const { runCommand, runPhoneCommand } = await import('../src/commands.mjs');
+  const made = manageJobs({ action: 'create', schedule: 'every 1h', prompt: 'Render.', name: 'render', allow_changes: true }, { cwd, now });
+  const id = made.job.job_id;
+  const out = [];
+  const ui = { c: new Proxy({}, { get: () => (s) => s }), line: (s) => out.push(s), notice: (s) => out.push(s), warn: (s) => out.push(`!${s}`) };
+  const run = async (input, phone = false) => (out.length = 0, await (phone ? runPhoneCommand : runCommand)(input, { agent: { cwd }, ui, config: DEFAULTS, term: null }), out.join('\n'));
+  assert.match(await run(`/cron changes ${id} off`), /render is read-only from its next run/);
+  assert.equal(readJobs()[0].allow_changes, false);
+  assert.match(await run(`/cron changes ${id} on`, true), /^! {2}Letting a job change files is agreed to in the terminal/);
+  assert.equal(readJobs()[0].allow_changes, false, 'typed on the phone, it is not agreed to');
+  assert.match(await run(`/cron changes ${id} maybe`), /\/cron changes <id> on\|off/);
+  assert.match(await run('/cron changes 000000000000 off'), /No job with id/);
+  assert.match(await run('/cron'), /read-only/);
 });

@@ -202,8 +202,12 @@ export class Permissions {
    * @param {{ mode: 'ask'|'auto'|'full', cwd: string, ask: null | ((q: object) => Promise<string|null>) }} opts
    *        `ask` is null when nobody is there to answer (print mode).
    */
-  constructor({ mode, cwd, ask, autoLearn = false, daemonPid = null, mockups = MOCKUPS }) {
+  constructor({ mode, cwd, ask, autoLearn = false, daemonPid = null, mockups = MOCKUPS, unattended = null }) {
     this.mode = mode;
+    // With nobody to ask: the reason given for what would have been asked (a scheduled job explains its
+    // own setting instead of suggesting --yolo), and how many actions were refused that way.
+    this.unattended = unattended;
+    this.refusals = 0;
     // The folder plan mode may write mockups into (see PLAN_NOTE).
     this.mockups = mockups;
     // Set when this agent runs inside `seeker remote`: a command that would stop that process is refused, whatever the mode.
@@ -347,8 +351,9 @@ export class Permissions {
   /** Asks the user, with the warning and the "always" answer if there is one. */
   async #confirm(tool, args, warning, always) {
     if (!this.ask) {
+      this.refusals++;
       if (always === null && warning?.includes('holds secrets')) return { ok: false, reason: `Refused: ${warning} Nobody is here to approve reading it. Do not try another way; tell the user.` };
-      return { ok: false, reason: 'Permission denied: this session is non-interactive. The user must rerun with --yolo to allow this action.' };
+      return { ok: false, reason: this.unattended ?? 'Permission denied: this session is non-interactive. The user must rerun with --yolo to allow this action.' };
     }
 
     // Somebody is about to be kept waiting: a hook of theirs may want to tell them (a sound, a notification).

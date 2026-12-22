@@ -1657,6 +1657,18 @@ export class RemoteDaemon {
         else this.log(`schedule · ${action} ${out.job?.name ?? out.removed}`);
         return this.#sendCron(cron);
       }
+      case 'changes': {
+        // Same rule as creating one: letting a job change files with nobody watching is confirmed on the phone.
+        const on = command.on === true;
+        if (on && command.confirmed !== true) throw new Error('Letting a job change files has to be confirmed on the phone first.');
+        const out = cron.manageJobs({ action: 'update', job_id: id, allow_changes: on }, { cwd: os.homedir() });
+        if (!out.success) this.send({ t: 'toast', text: /^No job with id/.test(out.error ?? '') ? 'That job is no longer on the Mac.' : out.error });
+        else {
+          this.log(`schedule · ${out.job.name}: ${on ? 'may change files' : 'read-only'}`);
+          this.send({ t: 'toast', text: `${out.job.name} ${on ? 'may change files' : 'is read-only'} from its next run.` });
+        }
+        return this.#sendCron(cron);
+      }
       case 'create': {
         if (!workspace) throw new Error('Choose an open project for the job to run in.');
         const changes = command.changes === true;

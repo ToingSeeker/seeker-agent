@@ -504,6 +504,9 @@ are not restored. Switch it off with `--no-checkpoints` or `/config checkpoints 
   command. Replies are kept in `~/.seeker/cron/output` and shown in the open session (or pushed to your phone by
   `seeker remote`). Jobs run while SEEKER is open; to run them with nothing open, have the system scheduler call
   `seeker cron tick` every minute. `/cron` lists, pauses and removes them; so does the phone's **Schedule** tab.
+  `/cron changes <id> on|off` (or tapping **Read-only** on the job's screen on the phone) switches whether a job
+  may change files; turning it on is confirmed each time. A run that had an action refused is reported as failed,
+  with where to change that setting.
 - **Several helpers at once.** The `task` tool can hand out up to 20 jobs in one call, each to a helper agent
   with a context of its own. `/config maxHelpers <n>` says how many run side by side (1 to 20, default 20);
   the others wait their turn, and the reports come back in the order the jobs were given. Approval questions
