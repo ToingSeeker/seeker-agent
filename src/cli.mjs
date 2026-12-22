@@ -389,7 +389,7 @@ export async function main(argv) {
       return;
     }
     const { tick } = await import('./cron-runner.mjs');
-    const results = await tick({ config, info, deliver: (r) => console.log(r.error ? `✖ ${r.job.name}: ${r.error}` : r.silent ? `· ${r.job.name}: nothing to report` : `${cron.delivered(r.job, r.reply)}\n`) });
+    const results = await tick({ config, info, deliver: (r) => console.log(r.error ? `✖ ${r.job.name}: ${r.error}` : r.note ? `${cron.delivered(r.job, r.reply)}\n(done, but ${r.note})\n` : r.silent ? `· ${r.job.name}: nothing to report` : `${cron.delivered(r.job, r.reply)}\n`) });
     if (!results.length) console.error('No jobs are due.');
     stopAllProcesses();
     return;
@@ -609,7 +609,7 @@ export async function main(argv) {
   // Scheduled jobs run while this session is open; a result is shown as soon as it is in.
   startCron((r, cron) => {
     if (r.error) ui.warn(`  ⏰ Scheduled job "${r.job.name}" failed: ${r.error}`);
-    else if (!r.silent) ui.notice(`\n${cron.delivered(r.job, r.reply).split('\n').map((l) => `  ${l}`).join('\n')}\n  (saved to ${r.file})`);
+    else if (!r.silent) ui.notice(`\n${cron.delivered(r.job, r.reply).split('\n').map((l) => `  ${l}`).join('\n')}\n  ${r.note ? `(done, but ${r.note}) ` : ''}(saved to ${r.file})`);
   });
   agent.hooks.cronRun = async (id) => (await import('./cron-runner.mjs')).runNow(id, { config, info: agent.info });
 

@@ -844,7 +844,7 @@ export async function runCommand(input, ctx) {
       if (!jobs.length) return ui.line(`  ${c.dim('No scheduled jobs. Ask for one in plain words: "every weekday at 9, check the open pull requests and summarise them".')}`);
       for (const j of jobs) {
         ui.line(`  ${c.accent(j.id)}  ${j.name}`);
-        ui.line(`    ${c.dim(`${j.schedule.display} · ${j.state}${j.next_run_at ? ` · next ${new Date(j.next_run_at).toLocaleString()}` : ''} · ran ${j.repeat.completed}×${j.last_status === 'error' ? ` · last run failed: ${j.last_error}` : ''}${j.allow_changes ? ' · may change files' : ' · read-only'}`)}`);
+        ui.line(`    ${c.dim(`${j.schedule.display} · ${j.state}${j.next_run_at ? ` · next ${new Date(j.next_run_at).toLocaleString()}` : ''} · ran ${j.repeat.completed}×${j.last_status === 'error' ? ` · last run failed: ${j.last_error}` : j.last_note ? ` · last run done, but ${j.last_note}` : ''}${j.allow_changes ? ' · may change files' : ' · read-only'}`)}`);
       }
       ui.line(`  ${c.dim('/cron pause <id> · /cron resume <id> · /cron remove <id> · /cron changes <id> on|off · replies are kept in ~/.seeker/cron/output')}`);
       return;

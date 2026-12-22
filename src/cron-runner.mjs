@@ -1,7 +1,9 @@
 // Runs scheduled jobs (see cron.mjs): each in a fresh session of its own, with
 // nobody to ask, so it may read freely but changes files only if the job allows
-// it, and never runs a risky command. A run that had something refused is
-// recorded as failed, saying where the job's setting is changed.
+// it, and never runs a risky command. A read-only run that had something refused
+// is recorded as failed, saying where the job's setting is changed; a run that
+// may change files and still answered is recorded as done, with a note of what
+// was refused (its work is in its folder; a refused extra does not undo it).
 import fs from 'node:fs';
 import { Agent } from './agent.mjs';
 import { isSilent, jobPrompt, readJobs, recordRun, takeDueJobs } from './cron.mjs';
@@ -24,7 +26,7 @@ export function refusalReason(job) {
     : `Refused: this scheduled job is read-only, so it cannot write files or run commands that change anything. Do not try another way; finish what you can, and say in your reply that the user can let this job change files (${ALLOW_HOW(job)}).`;
 }
 
-/** The run's error when actions were refused: a run that could not do its work is not a success. */
+/** What is said about a run's refused actions: its error when read-only, its note when it may change files. */
 export function refusalError(job, count) {
   const what = `${count} action${count === 1 ? ' was' : 's were'} refused`;
   return job.allow_changes ? `${what}: risky commands and files outside ${job.workdir} need someone to approve them` : `${what}: the job is read-only. Let it change files ${ALLOW_HOW(job)}`;
@@ -32,13 +34,14 @@ export function refusalError(job, count) {
 
 /**
  * Runs one job to completion.
- * @returns {Promise<{ job: object, reply: string, error: string|null, silent: boolean, file: string }>}
+ * @returns {Promise<{ job: object, reply: string, error: string|null, note: string|null, silent: boolean, file: string }>}
  */
 export async function runJob(job, { config, info, now = new Date() }) {
   const errors = [];
   const quiet = new Proxy({}, { get: (_, key) => (key === 'answerStream' ? () => ({ push() {}, flush() {} }) : key === 'error' ? (text) => errors.push(String(text).trim()) : key === 'c' ? new Proxy({}, { get: () => (t) => t }) : () => {}) });
   let reply = '';
   let error = null;
+  let note = null;
   try {
     if (!fs.existsSync(job.workdir)) throw new Error(`its folder ${job.workdir} no longer exists`);
     // 'auto' still asks about risky commands, and with nobody to ask, those are refused.
@@ -51,14 +54,16 @@ export async function runJob(job, { config, info, now = new Date() }) {
     await agent.runTurn(jobPrompt(job, now, (name) => skills.find((s) => s.name === name)?.body ?? null));
     reply = ([...agent.messages].reverse().find((m) => m.role === 'assistant' && m.content?.trim())?.content ?? '').trim();
     if (errors.length) error = errors.join('; ').replace(/^Error:\s*/, '');
-    else if (permissions.refusals) error = refusalError(job, permissions.refusals);
     else if (!reply) error = 'the model returned nothing';
+    else if (permissions.refusals && job.allow_changes) note = refusalError(job, permissions.refusals);
+    else if (permissions.refusals) error = refusalError(job, permissions.refusals);
   } catch (err) {
     error = err.message;
   }
-  const file = recordRun(job, { reply, error, now });
-  // A failed run is always reported; a quiet success is not.
-  return { job, reply, error, silent: !error && isSilent(reply), file };
+  if (error) note = null;
+  const file = recordRun(job, { reply, error, note, now });
+  // A failed run is always reported; a quiet success is not, unless something was refused.
+  return { job, reply, error, note, silent: !error && !note && isSilent(reply), file };
 }
 
 /**

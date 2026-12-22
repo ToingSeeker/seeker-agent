@@ -7023,6 +7023,9 @@ button.hero-bot:focus-visible {
 .run-failed {
   color: var(--sk-danger);
 }
+.run-note {
+  color: var(--sk-warning);
+}
 /* A field is a pill; a box of several lines is not, or its corners eat the text. */
 .job-form .job-text {
   display: block;

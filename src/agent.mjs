@@ -590,6 +590,9 @@ export class Agent {
         if (msg.content) {
           if (phase === 'think') ui.thinkEnd();
           if (phase !== 'content') ui.answerStart();
+          // Text again after a tool (one long request, as Claude Code makes): a new paragraph in what is kept,
+          // or the steps' sentences run together in the reply a job, the phone or the history shows.
+          if (phase === 'tool' && content.trim() && !/\n\s*\n\s*$/.test(content) && !/^\s*\n\s*\n/.test(msg.content)) content += '\n\n';
           phase = 'content';
           content += msg.content;
           answer.push(msg.content);
