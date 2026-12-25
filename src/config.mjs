@@ -97,6 +97,9 @@ export const DEFAULTS = {
   voiceWords: '',
   voiceWhisperModel: '',
   voiceAutoSend: false,
+  // Let the model see and work this Mac's screen (src/desktop.mjs): screen_look takes a screenshot,
+  // screen_act clicks and types. macOS only; the terminal needs Screen Recording and Accessibility.
+  desktop: false,
 };
 
 /**
@@ -144,6 +147,8 @@ export const SETTINGS = {
   voiceWords: { parse: (v) => (['-', 'none'].includes(v.trim().toLowerCase()) ? '' : v.split(',').map((w) => w.trim()).filter(Boolean).join(', ')), help: 'words voice notes should spell right, comma-separated (SEEKER is always one); "-" to clear' },
   voiceWhisperModel: { parse: (v) => (['', 'auto', 'none', '-'].includes(v.toLowerCase()) ? '' : v), help: 'whisper.cpp model file for voice notes ("auto" finds the largest installed)' },
   voiceAutoSend: { parse: bool, help: 'send a voice note as soon as it is text, instead of putting it in the box to check' },
+  // Not from the phone: switching on control of the Mac's mouse and keyboard is decided at the Mac.
+  desktop: { parse: bool, help: "let SEEKER see and use this Mac's screen, mouse and keyboard (macOS; needs Screen Recording + Accessibility)", terminalOnly: true },
   apiKeys: { parse: () => undefined, help: 'API keys of the cloud providers: Enter to choose one and paste its key', opens: true, terminalOnly: true },
   telegramToken: {
     parse: (v) => (['none', 'off', '-'].includes(v.trim().toLowerCase()) ? '' : /^\d{5,}:[\w-]{30,}$/.test(v.trim()) ? v.trim() : undefined),

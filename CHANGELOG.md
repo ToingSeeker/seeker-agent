@@ -4,6 +4,13 @@ What changed in SEEKER, newest first. Versions follow the number in `package.jso
 
 ## Unreleased
 
+- **SEEKER can see and use the Mac's screen.** `/config desktop on` adds `screen_look` (a picture of the main
+  display plus the front window's controls from the Accessibility API) and `screen_act` (click, drag, scroll,
+  type, press keys, open an app or address, wait). Needs a vision model and Screen Recording + Accessibility for
+  the terminal; nothing is installed. Looking is asked once a session, actions are asked or allowed for the
+  session, and actions that send, delete, pay or publish are asked every time, with `--yolo` too. Password
+  fields are never typed into or read, moving the mouse makes it stop, and helpers never get these tools.
+
 - **API keys can be set from `/config`.** The `apiKeys` row says how many cloud providers have a key; Enter opens the
   same list as `/key`, and the key is typed hidden. `/config apiKeys groq` goes straight to one provider. Typing
   `none` in place of a key removes the saved one, in `/key` too.
