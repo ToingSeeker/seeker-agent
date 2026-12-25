@@ -143,7 +143,7 @@ test('/dive: starts a dive with the task as the message, /dive off and /clear en
   ctx.config.diveMode = 'dry-run';
   ctx.config.diveMaxSteps = 5;
   await runCommand('/dive save it', ctx);
-  assert.deepEqual(permissions.dive, { mode: 'dry-run', maxSteps: 5, actions: 0 });
+  assert.deepEqual(permissions.dive, { mode: 'dry-run', maxSteps: 5, actions: 0, voice: { speak: false, listen: false } });
   await runCommand('/clear', ctx);
   assert.equal(permissions.dive, null);
 });

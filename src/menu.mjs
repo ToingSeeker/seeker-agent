@@ -12,6 +12,7 @@ export const CHOICES = {
   maxSteps: [30, 60, 100, 200],
   diveMode: ['dry-run', 'guide', 'drive'],
   diveMaxSteps: [10, 30, 60],
+  diveVoice: ['off', 'speak', 'listen', 'on'],
   effort: ['', 'low', 'medium', 'high', 'xhigh', 'max'],
   maxHelpers: [1, 3, 5, 10, 20],
   compactAt: [0, 150_000, 300_000, 500_000],

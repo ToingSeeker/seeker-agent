@@ -4,6 +4,11 @@ What changed in SEEKER, newest first. Versions follow the number in `package.jso
 
 ## Unreleased
 
+- **`/dive voice`: a dive read aloud and steered by voice on the Mac.** `/dive voice on|speak|listen|off` (or
+  `diveVoice` in `/config`) reads each dive reply aloud with macOS `say` or an Azure voice (`diveSayVoice`), then
+  listens on the Mac's microphone (ffmpeg, turned into text by `voiceEngine`) and sends what you said once you
+  pause. Typing stops it; saying "stop" ends the dive; what is heard is never run as a /command.
+
 - **`/dive`: a task on the screen, in dry-run, guide or drive mode.** `/dive [dry-run|guide|drive] <task>` or
   `seeker dive "<task>"` switches the screen tools on for the conversation and gives the model the task. Dry-run
   only writes the steps, guide points and lets you click, drive does it; the permission check holds the mode and a

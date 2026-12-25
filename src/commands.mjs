@@ -37,7 +37,7 @@ export const COMMANDS = [
   ['/checklist', 'The project checklist, kept across sessions: /checklist · new <title> · add · done <id> · undo <id>'],
   ['/swarm', 'Big work by a team: /swarm <goal> plans tasks · /swarm go runs workers, a reviewer, a report'],
   ['/orch', 'Orchestrator: /orch <goal> plans tasks with a tier and a check · /orch go runs them on models by tier · /orch off'],
-  ['/dive', "Work a task on this Mac's screen: /dive [dry-run|guide|drive] <task> · /dive off"],
+  ['/dive', "Work a task on this Mac's screen: /dive [dry-run|guide|drive] <task> · /dive voice on · /dive off"],
   ['/sandbox', 'Run shell commands in a sandbox that writes only in the project: on · off'],
   ['/backend', 'Where shell commands run: local · docker:<image> · ssh:<host>[:<folder>]'],
   ['/effort', 'How hard the model works on a reply: low … max (Anthropic models)'],
@@ -639,9 +639,17 @@ export async function runCommand(input, ctx) {
     }
 
     case 'dive': {
-      const { DIVE_HELP, describeDive, divePrompt, newDive, parseDive } = await import('./dive.mjs');
+      const { DIVE_HELP, describeDive, describeVoice, divePrompt, newDive, parseDive, parseVoice, voiceOf } = await import('./dive.mjs');
       const { desktopEnabled } = await import('./desktop.mjs');
       const word = (rest[0] ?? '').toLowerCase();
+      if (word === 'voice' && rest.length <= 2) {
+        const setting = parseVoice(rest[1] ?? 'on');
+        if (!setting) return ui.warn('  /dive voice on|speak|listen|off');
+        if (!permissions.dive) return ui.notice(`  No dive is on. Start one with /dive <task>; diveVoice in /config gives every dive a voice (now ${config.diveVoice ?? 'off'}).`);
+        permissions.dive.voice = voiceOf(setting);
+        ui.screen?.render();
+        return ui.notice(`  Dive voice: ${describeVoice(permissions.dive.voice)}.${permissions.dive.voice.listen ? ' Type anything to stop the voice and the listening; say "stop" to end the dive.' : ''}`);
+      }
       if (['off', 'stop', 'end'].includes(word) && rest.length === 1) {
         if (!permissions.dive) return ui.notice('  No dive is on.');
         permissions.dive = null;
@@ -653,7 +661,7 @@ export async function runCommand(input, ctx) {
       if (!desktopEnabled({ desktop: true })) return ui.warn('  /dive works on macOS only.');
       if (!agent.caps.vision && !agent.provider.ownTools) return ui.warn(`  ${agent.model} cannot see images, so it cannot look at the screen. Switch to a vision model with /model.`);
       if (permissions.planning) return ui.warn('  Plan mode is on: /plan off first, or use /dive dry-run, which only writes the steps.');
-      permissions.dive = newDive(mode, config.diveMaxSteps ?? 30);
+      permissions.dive = newDive(mode, config.diveMaxSteps ?? 30, voiceOf(config.diveVoice));
       ui.screen?.render();
       ui.notice(`  Dive on: ${describeDive(permissions.dive)}. Esc stops a step, /dive off ends it.${mode === 'drive' ? ' Moving the mouse yourself makes SEEKER stop and ask.' : ''}`);
       return { prompt: divePrompt(task), label: `/dive ${arg}` };
