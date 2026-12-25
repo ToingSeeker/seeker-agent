@@ -269,6 +269,17 @@ the model as words, never as a /command.
   `voiceEngine`, as voice notes are; the recording is deleted after. The terminal app needs Microphone access
   (System Settings → Privacy & Security → Microphone). Listening only happens while the message box waits.
 
+**Hotkey and overlay.** While a dive is on, the app it works in is in front of SEEKER's terminal, so two things
+follow it there. A strip at the top of the screen says what the dive is doing ("Using the screen · click element
+5"), its count of actions, and when it waits for your OK in the terminal; clicks go straight through it, and it is
+left out of the dive's own screenshots, so the model never sees it. The hotkey, `ctrl+option+d` by default,
+works from any app: it brings SEEKER's terminal to the front and stops the step in progress, as Esc would (a
+question open in the terminal is answered no), or quiets the voice reading a reply. `diveHotkey` in `/config`
+sets another (`cmd+shift+f12`, `f19`; a key you type needs ctrl, option or cmd with it) or `off`; `diveOverlay`
+turns the strip off. The app in front also receives the hotkey, so pick one it does nothing with. Both run in one
+small `osascript` helper that starts with the dive and ends with it; it reports only the hotkey, never any other
+key, and needs the Accessibility permission the dive already uses.
+
 ## Install
 
 Needs Node ≥ 22. For local use, also Ollama and a model that supports tool calling.
@@ -1141,6 +1152,7 @@ plain Node.
 | `src/desktop.mjs` | seeing and using the Mac's screen: `screen_look` and `screen_act`, the pictures, the controls of the front window, the mouse and keyboard, and the check for actions that send, delete or pay |
 | `src/dive.mjs` | `/dive`: its modes (dry-run, guide, drive), the note the model gets, and the limit the permission check holds |
 | `src/dive-voice.mjs` | `/dive voice`: replies read aloud (`say` or Azure), the Mac's microphone recorded until you pause, "stop" heard |
+| `src/dive-overlay.mjs` | A dive's hotkey (heard in any app: stops the step, brings SEEKER back) and the strip at the top of the screen |
 | `src/speech.mjs` | cloud voices for talk mode: a piece of a reply spoken by Azure AI Speech with the key kept on the Mac |
 | `src/transfer.mjs` | whole files between the phone and the Mac: encrypted pieces through the relay, the inbox, the files an answer offers for download and what their cards show (a video's length, when it changed) |
 | `src/mascot.mjs` | the robot and the wordmark in the header, and the robot and person by each message, drawn as pixels, with their animation |
