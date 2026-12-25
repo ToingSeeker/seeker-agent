@@ -100,6 +100,9 @@ export const DEFAULTS = {
   // Let the model see and work this Mac's screen (src/desktop.mjs): screen_look takes a screenshot,
   // screen_act clicks and types. macOS only; the terminal needs Screen Recording and Accessibility.
   desktop: false,
+  // /dive (src/dive.mjs): the mode used when none is named, and how many screen actions one message may take.
+  diveMode: 'drive',
+  diveMaxSteps: 30,
 };
 
 /**
@@ -149,6 +152,8 @@ export const SETTINGS = {
   voiceAutoSend: { parse: bool, help: 'send a voice note as soon as it is text, instead of putting it in the box to check' },
   // Not from the phone: switching on control of the Mac's mouse and keyboard is decided at the Mac.
   desktop: { parse: bool, help: "let SEEKER see and use this Mac's screen, mouse and keyboard (macOS; needs Screen Recording + Accessibility)", terminalOnly: true },
+  diveMode: { parse: (v) => (['dry-run', 'guide', 'drive'].includes(v.toLowerCase()) ? v.toLowerCase() : undefined), help: '/dive without a mode: dry-run (only write the steps), guide (point, you click) or drive (do it)', terminalOnly: true },
+  diveMaxSteps: { parse: int(1), help: 'screen actions /dive may take per message before it stops and reports', terminalOnly: true },
   apiKeys: { parse: () => undefined, help: 'API keys of the cloud providers: Enter to choose one and paste its key', opens: true, terminalOnly: true },
   telegramToken: {
     parse: (v) => (['none', 'off', '-'].includes(v.trim().toLowerCase()) ? '' : /^\d{5,}:[\w-]{30,}$/.test(v.trim()) ? v.trim() : undefined),

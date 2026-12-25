@@ -143,6 +143,11 @@ function describe(name, input) {
     case 'Task':
     case 'Agent':
       return { verbs: ['Delegating', 'Delegated'], summary: input.description ?? input.subagent_type ?? '' };
+    // The screen tools SEEKER lends Claude Code during a /dive (src/desktop.mjs has the same verbs).
+    case 'mcp__seeker__screen_look':
+      return { verbs: ['Looking at the screen', 'Looked at the screen'], summary: input.zoom ? 'zoomed in' : '', risk: 'screen' };
+    case 'mcp__seeker__screen_act':
+      return { verbs: ['Using the screen', 'Used the screen'], summary: [input.action, input.text ?? input.keys ?? input.app ?? input.url ?? (input.element !== undefined ? `element ${input.element}` : input.x !== undefined ? `${input.x},${input.y}` : '')].filter(Boolean).join(' ').slice(0, 60), risk: 'control' };
     default: {
       const args = JSON.stringify(input);
       return { verbs: ['Using', 'Used'], summary: `${name}${args === '{}' ? '' : ` ${args}`}`, risk: 'other' };

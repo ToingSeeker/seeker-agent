@@ -47,13 +47,23 @@ export const OWN_TOOL_NAMES = new Set(SEEKER_TOOLS.map((t) => `mcp__${SEEKER_SER
 /**
  * A fresh MCP server (one per query: a server connects once) with SEEKER's tools for the folder `cwd`.
  * The low-level handlers take the tools' JSON schemas as they are, so no schema library is needed.
+ * `extra` are tools the agent lends for this query (the screen tools during a /dive): `{ name, description,
+ * inputSchema, call(args) }`, where call checks SEEKER's permissions itself and returns MCP content.
  */
-export async function seekerToolServer(cwd) {
+export async function seekerToolServer(cwd, extra = []) {
   const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
   const { CallToolRequestSchema, ListToolsRequestSchema } = await import('@modelcontextprotocol/sdk/types.js');
   const server = new McpServer({ name: SEEKER_SERVER, version: VERSION }, { capabilities: { tools: {} } });
-  server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: SEEKER_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) }));
+  server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...SEEKER_TOOLS, ...extra].map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) }));
   server.server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+    const lent = extra.find((t) => t.name === params.name);
+    if (lent) {
+      try {
+        return await lent.call(params.arguments ?? {});
+      } catch (err) {
+        return { content: [{ type: 'text', text: err.message }], isError: true };
+      }
+    }
     const tool = SEEKER_TOOLS.find((t) => t.name === params.name);
     if (!tool) return { content: [{ type: 'text', text: `There is no tool "${params.name}".` }], isError: true };
     try {
@@ -230,6 +240,8 @@ export function claudeCodeProvider(def, config, deps = {}) {
     delete env.CLAUDE_CODE_ENTRYPOINT;
 
     let stderr = '';
+    const lent = hooks.tools ?? [];
+    const lentNames = new Set(lent.map((t) => `mcp__${SEEKER_SERVER}__${t.name}`));
     const options = {
       cwd,
       env,
@@ -250,7 +262,8 @@ export function claudeCodeProvider(def, config, deps = {}) {
       canUseTool: async (name, input, info) => {
         // SEEKER's own tools change only SEEKER's files, so they are not asked about. (Allowing them through
         // allowedTools instead makes the SDK print a warning over the screen.)
-        if (OWN_TOOL_NAMES.has(name)) return { behavior: 'allow', updatedInput: input };
+        // The lent ones (screen tools) are asked about by SEEKER's own permission check when they run.
+        if (OWN_TOOL_NAMES.has(name) || lentNames.has(name)) return { behavior: 'allow', updatedInput: input };
         const verdict = hooks.permission
           ? await hooks.permission({ id: info.toolUseID, name, input })
           : { ok: false, reason: 'Permission denied: nobody is available to approve this action.' };
@@ -258,7 +271,7 @@ export function claudeCodeProvider(def, config, deps = {}) {
       },
     };
     // SEEKER's own tools Claude Code does not have, served in-process (allowed in canUseTool above).
-    options.mcpServers = { [SEEKER_SERVER]: await seekerToolServer(cwd) };
+    options.mcpServers = { [SEEKER_SERVER]: await seekerToolServer(cwd, lent) };
     if (model && model !== 'default') options.model = model;
     if (continues) options.resume = session.id;
 

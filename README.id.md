@@ -636,6 +636,23 @@ Yang menjaganya:
 - Teks di layar ditandai sebagai informasi, bukan perintah untuk diikuti.
 - Helper (tool `task`) tidak pernah mendapat tool ini, dan setelannya tidak bisa dinyalakan dari HP.
 
+### Dive: beri tugas di layar
+
+`/dive <tugas>` (atau `seeker dive "<tugas>"` dari shell) memberi SEEKER pekerjaan di layar, misalnya
+`/dive buka TextEdit, tulis haiku lalu simpan di Downloads`. Tool layar menyala untuk percakapan itu walaupun
+`desktop` mati, dan tetap menyala sampai `/dive off` atau `/clear`. Esc menghentikan langkah yang sedang jalan.
+Ada tiga mode, ditulis sebelum tugas atau diambil dari setelan `diveMode`:
+
+- `/dive dry-run <tugas>` melihat dan menulis langkah yang akan diambil; mouse dan keyboard tidak disentuh.
+- `/dive guide <tugas>` memandumu langkah demi langkah dan boleh menunjuk dengan mouse; kamu yang mengklik.
+- `/dive drive <tugas>` mengerjakannya, tiap aksi ditanyakan seperti di atas.
+
+Mode dijaga oleh pemeriksaan izin, bukan cuma diminta ke model: di dry-run semua aksi ditolak, di guide semua
+aksi kecuali menunjuk, apa pun mode persetujuannya. Di drive satu pesan boleh memakai paling banyak
+`diveMaxSteps` aksi (30); setelah itu SEEKER berhenti dan bilang sudah sampai mana, dan "lanjut" memberi jatah
+yang sama lagi. Dive juga jalan dengan engine Claude Code: tool layar dipinjamkan lewat server tool SEEKER
+sendiri dan melewati pemeriksaan yang sama. `/dive` tidak tersedia dari HP.
+
 ## Pasang
 
 Butuh Node ≥ 22 dan Ollama dengan model yang mendukung tool calling.
@@ -1107,6 +1124,7 @@ rantainya.
 | `src/highlight.mjs` | kode berwarna (keyword, string, pemanggilan fungsi, angka, tipe, komentar) di diff dan blok kode, menurut bahasa file atau tag bloknya |
 | `src/theme.mjs` | satu palet untuk terminal dan aplikasi HP (amber merek, biru tool bekerja, ungu berpikir, hijau selesai, merah gagal); ditulis sebagai warna 24-bit, 256 atau 16 sesuai terminal, tanpa warna jika `NO_COLOR` diisi |
 | `src/desktop.mjs` | melihat dan memakai layar Mac: `screen_look` dan `screen_act`, gambar layar, kontrol jendela depan, mouse dan keyboard, dan pemeriksaan aksi yang mengirim, menghapus atau membayar |
+| `src/dive.mjs` | `/dive`: modenya (dry-run, guide, drive), catatan untuk model, dan batas yang dijaga pemeriksaan izin |
 | `src/images.mjs` | gambar dalam percakapan: mencari file yang disebut di pesan, memuatnya, clipboard, pratinjau dan gambar utuh untuk HP, gambar Quick Look di kartu file |
 | `src/transfer.mjs` | file utuh antara HP dan Mac: potongan terenkripsi lewat relay, folder kiriman, dan file yang ditawarkan jawaban untuk didownload beserta isi kartunya (durasi video, waktu terakhir diubah) |
 | `src/mascot.mjs` | robot dan tulisan SEEKER di header, serta robot dan orang di tiap pesan, digambar sebagai piksel, beserta animasinya |

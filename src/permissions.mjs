@@ -10,6 +10,7 @@
 // from inside it, and anything plan mode or a look-only helper may not do.
 import fs from 'node:fs';
 import path from 'node:path';
+import { diveRefusal } from './dive.mjs';
 import { secretInCommand, secretKind } from './secrets.mjs';
 import { MOCKUPS } from './transfer.mjs';
 
@@ -229,6 +230,8 @@ export class Permissions {
     // Answered "always" for the session: looking at the screen, and working its mouse and keyboard (src/desktop.mjs).
     this.screenAllowed = false;
     this.controlAllowed = false;
+    // A /dive in progress (src/dive.mjs): its mode and its limit of screen actions per message hold in every approval mode.
+    this.dive = null;
   }
 
   /** True when `name` (memory, skill_manage) may save without the user being asked. */
@@ -268,7 +271,18 @@ export class Permissions {
    * an isolated worktree): paths are resolved, and "inside the working folder" judged, against it.
    * @returns {Promise<{ ok: true } | { ok: false, reason: string }>}
    */
-  async check(tool, args, { cwd = this.cwd } = {}) {
+  async check(tool, args, opts = {}) {
+    if (tool.risk === 'control' && this.dive) {
+      const refused = diveRefusal(this.dive, args ?? {});
+      if (refused) return { ok: false, reason: refused };
+    }
+    const verdict = await this.#check(tool, args, opts);
+    // Only actions that go ahead count toward the dive's limit.
+    if (verdict.ok && tool.risk === 'control' && this.dive) this.dive.actions++;
+    return verdict;
+  }
+
+  async #check(tool, args, { cwd = this.cwd } = {}) {
     // SEEKER's own key files are refused in every mode; other secrets are asked about even in --yolo,
     // since what is read goes to the model provider and can be sent on from there.
     const secret = this.#secret(tool, args, cwd);
