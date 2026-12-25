@@ -251,7 +251,10 @@ test('dive voice: typing stops the round, a dive ended meanwhile is not listened
   const hearImpl = async () => ((listened = true), 'x');
   const round = voiceRound({ dive, reply: 'Selesai.', term, ui, speakImpl, hearImpl, pollMs: 5 });
   setTimeout(() => (term.text = 'a'), 15);
+  // The poll timer is unref'd (the TUI keeps the process alive); keep the loop alive here until it fires.
+  const keepAlive = setInterval(() => {}, 1000);
   await round.done;
+  clearInterval(keepAlive);
   assert.equal(aborted, true, 'typing cut the voice short');
   assert.equal(listened, false, 'and nothing was listened for');
   assert.deepEqual(term.injected, []);
