@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseBackend, parseExclude } from './backend.mjs';
 import { budgetSetting } from './budget.mjs';
+import { DEFAULT_HOTKEY, parseHotkeySetting } from './dive-overlay.mjs';
 import { parseProjects, parseTiers } from './orchestrator.mjs';
 
 export const VERSION = '0.4.0';
@@ -107,6 +108,10 @@ export const DEFAULTS = {
   // and the voice that reads: a macOS `say` voice name, an Azure voice name, or '' for the system voice.
   diveVoice: 'off',
   diveSayVoice: '',
+  // While a dive is on (src/dive-overlay.mjs): a hotkey heard in every app that stops the step and brings the
+  // terminal back ('off' for none), and a strip at the top of the screen saying what the dive is doing.
+  diveHotkey: DEFAULT_HOTKEY,
+  diveOverlay: true,
 };
 
 /**
@@ -160,6 +165,8 @@ export const SETTINGS = {
   diveMaxSteps: { parse: int(1), help: 'screen actions /dive may take per message before it stops and reports', terminalOnly: true },
   diveVoice: { parse: (v) => (['off', 'speak', 'listen', 'on'].includes(v.toLowerCase()) ? v.toLowerCase() : undefined), help: "every dive's voice: speak (read replies aloud), listen (on the Mac's mic), on (both) or off", terminalOnly: true },
   diveSayVoice: { parse: (v) => (['', 'default', 'none', '-'].includes(v.trim().toLowerCase()) ? '' : /^[\w .()'-]{1,80}$/.test(v.trim()) ? v.trim() : undefined), help: 'voice that reads dive replies: a macOS voice (say -v ?), an Azure voice (id-ID-ArdiNeural), or "default"', terminalOnly: true },
+  diveHotkey: { parse: parseHotkeySetting, help: 'pressed in any app during a dive: stops the step and brings SEEKER back, e.g. ctrl+option+d, cmd+shift+f12 or f19 ("off" for none)', terminalOnly: true },
+  diveOverlay: { parse: bool, help: 'during a dive, show what it is doing in a strip at the top of the screen (left out of its screenshots)', terminalOnly: true },
   apiKeys: { parse: () => undefined, help: 'API keys of the cloud providers: Enter to choose one and paste its key', opens: true, terminalOnly: true },
   telegramToken: {
     parse: (v) => (['none', 'off', '-'].includes(v.trim().toLowerCase()) ? '' : /^\d{5,}:[\w-]{30,}$/.test(v.trim()) ? v.trim() : undefined),

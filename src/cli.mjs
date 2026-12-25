@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { Agent } from './agent.mjs';
+import { DEFAULT_HOTKEY, DiveOverlay } from './dive-overlay.mjs';
 import { BUILT_IN, COMMANDS, isSlashCommand, matchCommands, resolveModel, runCommand, runPhoneCommand } from './commands.mjs';
 import { Picker } from './picker.mjs';
 import { OUTPUT_FORMATS, attachJson } from './json-output.mjs';
@@ -480,7 +481,41 @@ export async function main(argv) {
   let phoneAsker = null;
   const permissions = new Permissions({ mode: config.permissionMode, cwd, ask: term ? eitherAsker(permissionAsker(ui, term), { port, term, ui, phone: (request) => phoneAsker?.(request) }) : null , autoLearn: config.autoLearn });
   if (opts.plan) permissions.planning = true;
-  const agent = new Agent({ config, ui: mirror ? teeUi(ui, mirror.ui) : ui, permissions, provider, info, cwd });
+  // A dive's overlay and hotkey (src/dive-overlay.mjs): a helper that runs while a dive is on, on a Mac. The
+  // overlay hears of each step from the same calls the screen does.
+  let diveOverlay = null;
+  let diveStep = '';
+  let diveVoiceController = null;
+  const diveShow = (text, tone = 'work') => {
+    const dive = permissions.dive;
+    if (!dive || !diveOverlay?.running) return;
+    diveOverlay.show(`Dive · ${dive.mode}${dive.mode === 'drive' ? ` ${dive.actions}/${dive.maxSteps}` : ''} · ${text}`, tone);
+  };
+  const syncDive = () => {
+    if (!term || !permissions.dive || process.platform !== 'darwin') return diveOverlay?.stop();
+    diveOverlay ??= new DiveOverlay({
+      // Pressed in any app: the step in progress stops (and a question open in the terminal is answered no),
+      // or the voice reading a reply aloud goes quiet. The helper has already brought the terminal forward.
+      onHotkey: () => {
+        if (agent.busy) {
+          mirror.stop();
+          term.cancelWait();
+          ui.notice('  Stopped with the dive hotkey.');
+        } else diveVoiceController?.abort();
+      },
+      onProblem: (message) => ui.warn(`  ${message}`),
+    });
+    diveOverlay.start({ hotkey: config.diveHotkey ?? DEFAULT_HOTKEY, overlay: config.diveOverlay !== false });
+  };
+  const overlayTap = {
+    toolStart: (doing, _done, summary) => {
+      diveStep = `${doing}${summary ? ` · ${summary}` : ''}`;
+      diveShow(diveStep);
+    },
+    toolRunning: () => diveShow(diveStep),
+    startSpinner: () => diveShow('Thinking…'),
+  };
+  const agent = new Agent({ config, ui: mirror ? teeUi(teeUi(ui, mirror.ui), overlayTap) : ui, permissions, provider, info, cwd });
   const session = new Session(cwd);
   agent.session = session;
   if (port) {
@@ -574,6 +609,7 @@ export async function main(argv) {
   if (opts.continue && agent.messages.length) ui.notice(`  Continuing the previous conversation (${agent.messages.length} messages).`);
 
   const exit = () => {
+    diveOverlay?.stop();
     port.close();
     session.save(agent.messages, agent.model);
     agent.shellHooks?.run('on_session_end').catch(() => {});
@@ -655,7 +691,7 @@ export async function main(argv) {
   }
   agent.shellHooks = chainHooks(shellHooks, mods);
   // When SEEKER stops to ask, a hook or mod of the user's may want to say so (a sound, a notification).
-  permissions.onAsk = (tool, args, warning) => agent.shellHooks.run('on_approval_request', { toolName: tool.name, extra: { summary: String(TOOL_BY_NAME.get(tool.name)?.summary?.(args) ?? args?.command ?? args?.url ?? '').slice(0, 500), warning: warning ?? null } }).catch(() => {});
+  permissions.onAsk = (tool, args, warning) => (diveShow('Waiting for your OK in the terminal', 'ask'), agent.shellHooks.run('on_approval_request', { toolName: tool.name, extra: { summary: String(TOOL_BY_NAME.get(tool.name)?.summary?.(args) ?? args?.command ?? args?.url ?? '').slice(0, 500), warning: warning ?? null } }).catch(() => {}));
   agent.shellHooks.run('on_session_start').catch(() => {});
 
   // Servers start in the background so the prompt is usable at once.
@@ -668,7 +704,10 @@ export async function main(argv) {
 
   // Runs the turn and saves the conversation, keeping the phone's copy in step.
   // `typed` is set for what the user wrote themself: only that text has its @ references expanded.
-  const turn = (text, { images = [], typed = false } = {}) => mirror.run(text, images, { references: typed });
+  const turn = (text, { images = [], typed = false } = {}) => {
+    syncDive(); // a /dive just started, or its settings changed
+    return mirror.run(text, images, { references: typed });
+  };
 
   // From the phone. A picture by itself goes into the message being typed here, as a path, the way
   // a dragged file would; a message with words is a turn of its own, if the terminal is free for one.
@@ -794,7 +833,9 @@ export async function main(argv) {
 
   for (;;) {
     ui.ensureNewline();
-    const voiceRound = await diveVoiceRound();
+    syncDive();
+    if (permissions.dive) diveShow(permissions.dive.voice?.listen ? 'Your turn · say what is next, or type in the terminal' : 'Your turn in the terminal', permissions.dive.voice?.listen ? 'listen' : 'idle');
+    const voiceRound = (diveVoiceController = await diveVoiceRound());
     const input = await term.readInput({ placeholder: 'Ask Seeker to build, fix, or explore…', suggest, complete, picker });
     voiceRound?.abort();
     if (input === null) break;

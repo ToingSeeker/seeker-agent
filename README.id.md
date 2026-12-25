@@ -667,6 +667,17 @@ mengakhiri dive. Yang terdengar sampai ke model sebagai kata-kata, tidak pernah 
   `voiceEngine`, sama seperti voice note; rekamannya dihapus setelahnya. Aplikasi terminal perlu akses
   Mikrofon (System Settings → Privacy & Security → Microphone). SEEKER cuma mendengarkan saat kotak pesan menunggu.
 
+**Hotkey dan overlay.** Selama dive menyala, aplikasi yang dikerjakannya ada di depan terminal SEEKER, jadi ada dua
+hal yang ikut ke sana. Sebuah strip di atas layar menunjukkan apa yang sedang dikerjakan dive ("Using the screen ·
+click element 5"), hitungan aksinya, dan kapan ia menunggu izinmu di terminal; klik tembus melewatinya, dan strip itu
+tidak ikut di screenshot dive, jadi model tidak pernah melihatnya. Hotkey-nya, `ctrl+option+d` secara bawaan, bisa
+ditekan dari aplikasi mana pun: terminal SEEKER dibawa ke depan dan langkah yang sedang jalan dihentikan seperti Esc
+(pertanyaan yang terbuka di terminal dijawab tidak), atau suara yang sedang membacakan balasan dihentikan.
+`diveHotkey` di `/config` mengganti tombolnya (`cmd+shift+f12`, `f19`; tombol ketik butuh ctrl, option atau cmd)
+atau `off`; `diveOverlay` mematikan stripnya. Aplikasi di depan juga menerima hotkey itu, jadi pilih kombinasi yang
+tidak dipakai aplikasi tersebut. Keduanya jalan di satu helper `osascript` kecil yang hidup dan mati bersama dive; ia
+cuma melaporkan hotkey, tidak pernah tombol lain, dan memakai izin Accessibility yang memang sudah dipakai dive.
+
 ## Pasang
 
 Butuh Node ≥ 22 dan Ollama dengan model yang mendukung tool calling.
@@ -1140,6 +1151,7 @@ rantainya.
 | `src/desktop.mjs` | melihat dan memakai layar Mac: `screen_look` dan `screen_act`, gambar layar, kontrol jendela depan, mouse dan keyboard, dan pemeriksaan aksi yang mengirim, menghapus atau membayar |
 | `src/dive.mjs` | `/dive`: modenya (dry-run, guide, drive), catatan untuk model, dan batas yang dijaga pemeriksaan izin |
 | `src/dive-voice.mjs` | `/dive voice`: balasan dibacakan (`say` atau Azure), mikrofon Mac direkam sampai kamu jeda, "stop" dikenali |
+| `src/dive-overlay.mjs` | Hotkey dive (terdengar di aplikasi mana pun: menghentikan langkah, membawa SEEKER kembali) dan strip di atas layar |
 | `src/images.mjs` | gambar dalam percakapan: mencari file yang disebut di pesan, memuatnya, clipboard, pratinjau dan gambar utuh untuk HP, gambar Quick Look di kartu file |
 | `src/transfer.mjs` | file utuh antara HP dan Mac: potongan terenkripsi lewat relay, folder kiriman, dan file yang ditawarkan jawaban untuk didownload beserta isi kartunya (durasi video, waktu terakhir diubah) |
 | `src/mascot.mjs` | robot dan tulisan SEEKER di header, serta robot dan orang di tiap pesan, digambar sebagai piksel, beserta animasinya |

@@ -16,7 +16,7 @@ export const DIVE_HELP = [
   '  /dive guide <task>      walk you through it, pointing with the mouse; you click',
   '  /dive drive <task>      do it with the mouse and keyboard, each action asked about',
   '  /dive voice on|speak|listen|off   read replies aloud and/or listen on the mic; say "stop" to end',
-  '  /dive off               end the dive     ·   Esc stops the current step',
+  '  /dive off               end the dive     ·   Esc stops the current step (diveHotkey, ctrl+option+d, from any app)',
 ].join('\n');
 
 /** The mode a word names, or null. */

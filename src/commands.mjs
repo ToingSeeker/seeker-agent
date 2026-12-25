@@ -663,7 +663,9 @@ export async function runCommand(input, ctx) {
       if (permissions.planning) return ui.warn('  Plan mode is on: /plan off first, or use /dive dry-run, which only writes the steps.');
       permissions.dive = newDive(mode, config.diveMaxSteps ?? 30, voiceOf(config.diveVoice));
       ui.screen?.render();
-      ui.notice(`  Dive on: ${describeDive(permissions.dive)}. Esc stops a step, /dive off ends it.${mode === 'drive' ? ' Moving the mouse yourself makes SEEKER stop and ask.' : ''}`);
+      const { parseHotkey } = await import('./dive-overlay.mjs');
+      const hotkey = config.diveHotkey === 'off' ? null : parseHotkey(config.diveHotkey ?? 'ctrl+option+d');
+      ui.notice(`  Dive on: ${describeDive(permissions.dive)}. Esc stops a step${hotkey ? ` (${hotkey.label} from any app, which also brings SEEKER back)` : ''}, /dive off ends it.${mode === 'drive' ? ' Moving the mouse yourself makes SEEKER stop and ask.' : ''}`);
       return { prompt: divePrompt(task), label: `/dive ${arg}` };
     }
 
