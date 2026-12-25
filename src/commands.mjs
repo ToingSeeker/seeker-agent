@@ -37,6 +37,7 @@ export const COMMANDS = [
   ['/checklist', 'The project checklist, kept across sessions: /checklist · new <title> · add · done <id> · undo <id>'],
   ['/swarm', 'Big work by a team: /swarm <goal> plans tasks · /swarm go runs workers, a reviewer, a report'],
   ['/orch', 'Orchestrator: /orch <goal> plans tasks with a tier and a check · /orch go runs them on models by tier · /orch off'],
+  ['/dive', "Work a task on this Mac's screen: /dive [dry-run|guide|drive] <task> · /dive off"],
   ['/sandbox', 'Run shell commands in a sandbox that writes only in the project: on · off'],
   ['/backend', 'Where shell commands run: local · docker:<image> · ssh:<host>[:<folder>]'],
   ['/effort', 'How hard the model works on a reply: low … max (Anthropic models)'],
@@ -330,6 +331,7 @@ export async function runCommand(input, ctx) {
       agent.board.clear();
       agent.swarm = null;
       agent.orch = null;
+      permissions.dive = null;
       agent.usedTokens = 0;
       session.startNew();
       ui.notice('  Started a new conversation.');
@@ -634,6 +636,27 @@ export async function runCommand(input, ctx) {
       const projects = orchProjects(config, agent.cwd ?? process.cwd());
       if (projects.length > 1) ui.notice(`  Projects it may work in: ${projects.map((p) => p.name).join(', ')} (orchProjects).`);
       return { prompt: orchPlanPrompt(arg, projects), label: `/orch ${arg}` };
+    }
+
+    case 'dive': {
+      const { DIVE_HELP, describeDive, divePrompt, newDive, parseDive } = await import('./dive.mjs');
+      const { desktopEnabled } = await import('./desktop.mjs');
+      const word = (rest[0] ?? '').toLowerCase();
+      if (['off', 'stop', 'end'].includes(word) && rest.length === 1) {
+        if (!permissions.dive) return ui.notice('  No dive is on.');
+        permissions.dive = null;
+        ui.screen?.render();
+        return ui.notice(`  Dive off.${config.desktop ? '' : ' The screen tools are put away.'}`);
+      }
+      const { mode, task } = parseDive(arg, config.diveMode);
+      if (!task) return ui.notice(permissions.dive ? `  Dive on (${describeDive(permissions.dive)}).\n${DIVE_HELP}` : DIVE_HELP);
+      if (!desktopEnabled({ desktop: true })) return ui.warn('  /dive works on macOS only.');
+      if (!agent.caps.vision && !agent.provider.ownTools) return ui.warn(`  ${agent.model} cannot see images, so it cannot look at the screen. Switch to a vision model with /model.`);
+      if (permissions.planning) return ui.warn('  Plan mode is on: /plan off first, or use /dive dry-run, which only writes the steps.');
+      permissions.dive = newDive(mode, config.diveMaxSteps ?? 30);
+      ui.screen?.render();
+      ui.notice(`  Dive on: ${describeDive(permissions.dive)}. Esc stops a step, /dive off ends it.${mode === 'drive' ? ' Moving the mouse yourself makes SEEKER stop and ask.' : ''}`);
+      return { prompt: divePrompt(task), label: `/dive ${arg}` };
     }
 
     case 'yolo':
@@ -1154,7 +1177,7 @@ const PHONE_ELSEWHERE = {
   new: 'Type /new on its own.',
   clear: 'Type /new on its own.',
 };
-export const BUILT_IN = new Set(['help', '?', 'exit', 'quit', 'q', 'clear', 'new', 'compact', 'ctx', 'status', 'think', 'yolo', 'full', 'plan', 'context', 'usage', 'effort', 'sandbox', 'backend', 'agents', 'review', 'swarm', 'orch', 'orchestrate', 'init', 'paste', 'provider', 'model', 'key', 'resume', 'mcp', 'skill', 'skills', 'configure', 'settings', 'config', 'goal', 'loop', 'proactive', 'hb', 'heartbeat', 'cron', 'hooks', 'mods', 'undo', 'rollback', 'memory', 'curator', 'restart']);
+export const BUILT_IN = new Set(['help', '?', 'exit', 'quit', 'q', 'clear', 'new', 'compact', 'ctx', 'status', 'think', 'yolo', 'full', 'plan', 'context', 'usage', 'effort', 'sandbox', 'backend', 'agents', 'review', 'swarm', 'orch', 'orchestrate', 'init', 'paste', 'provider', 'model', 'key', 'resume', 'mcp', 'skill', 'skills', 'configure', 'settings', 'config', 'goal', 'loop', 'proactive', 'hb', 'heartbeat', 'cron', 'hooks', 'mods', 'undo', 'rollback', 'memory', 'curator', 'restart', 'dive']);
 
 /**
  * A /command or /skill typed on the phone. Returns what runCommand returns (`prompt`: run it as a message).

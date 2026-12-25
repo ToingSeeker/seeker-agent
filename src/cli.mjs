@@ -32,6 +32,7 @@ Usage:
   seeker serve               offer SEEKER as an OpenAI-compatible API on this machine (needs SEEKER_API_KEY; --port 8642)
   seeker gateway             answer in Telegram, Discord or Slack (tokens and allow lists in the config: see the README)
   seeker acp                 run as an agent inside an editor that speaks the Agent Client Protocol (Zed, …)
+  seeker dive "<task>"       work a task on this Mac's screen (seeker dive guide|dry-run "<task>"; see /dive)
   seeker doctor              check what SEEKER needs on this machine and say how to fix what is missing
   seeker cron tick           run scheduled jobs that are due (for the system scheduler); seeker cron list shows them
 
@@ -207,6 +208,10 @@ export async function main(argv) {
   const gateway = opts.prompt.length === 1 && opts.prompt[0] === 'gateway';
   const acp = opts.prompt.length === 1 && opts.prompt[0] === 'acp';
   const remote = opts.prompt[0] === 'remote';
+  // `seeker dive "<task>"`: an interactive session that starts with /dive (src/dive.mjs). Its actions are
+  // approved at the terminal, so there is no one-shot form.
+  const dive = opts.prompt[0] === 'dive';
+  if (dive) opts.prompt.shift();
   if (remote) {
     opts.prompt.shift();
     if (opts.url) {
@@ -264,6 +269,10 @@ export async function main(argv) {
     if (stdin) prompt = prompt ? `${prompt}\n\n<stdin>\n${stdin}\n</stdin>` : stdin;
   }
   const print = Boolean(opts.print) || piped || remote || Boolean(cronCommand) || serve || gateway || acp;
+  if (dive && (print || !prompt)) {
+    console.error(print ? 'seeker dive runs in the interactive terminal, where its actions are approved: seeker dive "<task>"' : 'seeker dive needs a task, e.g. seeker dive "open TextEdit and write a haiku"   (or: seeker dive guide "<task>")');
+    process.exit(2);
+  }
   if (print && !prompt && !remote && !cronCommand) {
     console.error('seeker: -p needs a message, e.g. seeker -p "explain this project"');
     process.exit(2);
@@ -761,7 +770,11 @@ export async function main(argv) {
     return first && first[0] !== text ? `${first[0]} ` : null;
   };
 
-  if (prompt) {
+  if (prompt && dive) {
+    ui.userEcho(`/dive ${prompt}`);
+    const result = await runCommand(`/dive ${prompt}`, { agent, ui, term, config, permissions, session, hub, mods, autonomy: getAutonomy }).catch((err) => ui.error(`  ${err.message}`));
+    if (result?.prompt) await turn(result.prompt);
+  } else if (prompt) {
     ui.userEcho(prompt);
     await turn(prompt, { typed: true });
   }

@@ -2,6 +2,7 @@
 // asks for, feed the results back, repeat until it answers without a tool call.
 import { MAX_HELPERS, TOOLS, ToolError, clip, toolSpecs, validateArgs } from './tools.mjs';
 import { DESKTOP_TOOLS, desktopEnabled } from './desktop.mjs';
+import { diveNote } from './dive.mjs';
 import path from 'node:path';
 import { describeExternal } from './external-tools.mjs';
 import { SubdirectoryHints } from './context-files.mjs';
@@ -199,10 +200,14 @@ export class Agent {
 
   /** Every tool on offer right now. */
   tools() {
-    // The screen tools (src/desktop.mjs) when the `desktop` setting is on. Never a helper's: there is one
-    // mouse, and helpers run side by side.
-    const screen = desktopEnabled(this.config) && !this.parent ? DESKTOP_TOOLS : [];
+    // The screen tools (src/desktop.mjs) when the `desktop` setting is on, or a /dive is (src/dive.mjs).
+    // Never a helper's: there is one mouse, and helpers run side by side.
+    const screen = this.#screenOn() && !this.parent ? DESKTOP_TOOLS : [];
     return [...TOOLS, ...screen, ...this.extraTools].filter((t) => !this.withheld.has(t.name));
+  }
+
+  #screenOn() {
+    return desktopEnabled(this.config) || (Boolean(this.permissions?.dive) && desktopEnabled({ desktop: true }));
   }
 
   setExtraTools(tools) {
@@ -489,8 +494,28 @@ export class Agent {
       think: this.caps.thinking ? think : undefined,
       signal,
       cwd: this.cwd,
-      hooks: { permission: (request) => this.#externalPermission(request) },
+      hooks: { permission: (request) => this.#externalPermission(request), tools: this.#lentTools(signal) },
     });
+  }
+
+  /**
+   * The screen tools for a provider that runs its own tools (Claude Code), served on SEEKER's MCP server.
+   * Each call goes through SEEKER's permission check, as the same tool would here, dive limits included.
+   */
+  #lentTools(signal) {
+    if (!this.provider.ownTools || this.parent || !this.#screenOn()) return undefined;
+    return DESKTOP_TOOLS.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.parameters,
+      call: async (args) => {
+        const verdict = await this.permissions.check(tool, args, { cwd: this.cwd });
+        if (!verdict.ok) return { content: [{ type: 'text', text: verdict.reason }], isError: true };
+        // Claude sees images whatever this provider's model list says.
+        const result = await tool.run(args, { cwd: this.cwd, signal, vision: true });
+        return { content: [{ type: 'text', text: result.output }, ...(result.images ?? []).map((image) => ({ type: 'image', data: image.data, mimeType: image.mime }))] };
+      },
+    }));
   }
 
   /**
@@ -1323,6 +1348,11 @@ export class Agent {
     // Talking from the phone (src/remote.mjs): short spoken replies, and with plan mode a discussion, not a plan each time.
     if (this.talking && !this.review && !this.parent) message.content += `\n\n${TALK_NOTE}${this.permissions?.planning ? `\n${TALK_PLAN_NOTE}` : ''}`;
     else if (this.permissions?.planning && !this.review && !this.parent) message.content += `\n\n${PLAN_NOTE}`;
+    // A dive (src/dive.mjs): what its mode allows, and a fresh count of screen actions for this message.
+    if (this.permissions?.dive && !this.review && !this.parent) {
+      this.permissions.dive.actions = 0;
+      message.content += `\n\n${diveNote(this.permissions.dive)}`;
+    }
     if (!this.review && !this.parent) {
       const dragged = draggedFilesIn(userText, this.cwd);
       if (dragged.length) message.content += `\n\n[The file${dragged.length > 1 ? 's' : ''} named above, as plain path${dragged.length > 1 ? 's' : ''} to open: ${dragged.join(' · ')}]`;

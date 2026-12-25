@@ -4,6 +4,12 @@ What changed in SEEKER, newest first. Versions follow the number in `package.jso
 
 ## Unreleased
 
+- **`/dive`: a task on the screen, in dry-run, guide or drive mode.** `/dive [dry-run|guide|drive] <task>` or
+  `seeker dive "<task>"` switches the screen tools on for the conversation and gives the model the task. Dry-run
+  only writes the steps, guide points and lets you click, drive does it; the permission check holds the mode and a
+  limit of `diveMaxSteps` actions per message (30), with `--full-access` too. `diveMode` sets the default mode.
+  The Claude Code engine gets the screen tools as well, through SEEKER's tool server. `/dive off` ends it.
+
 - **SEEKER can see and use the Mac's screen.** `/config desktop on` adds `screen_look` (a picture of the main
   display plus the front window's controls from the Accessibility API) and `screen_act` (click, drag, scroll,
   type, press keys, open an app or address, wait). Needs a vision model and Screen Recording + Accessibility for

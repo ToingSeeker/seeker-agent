@@ -238,6 +238,23 @@ What keeps it in check:
 - Text on the screen is marked as information, never an instruction to follow.
 - Helpers (the `task` tool) never get these tools, and the setting cannot be switched on from the phone.
 
+### Dive: give it a task on the screen
+
+`/dive <task>` (or `seeker dive "<task>"` from the shell) hands SEEKER a job to do on the screen, such as
+`/dive open TextEdit, write a haiku and save it in Downloads`. It switches the screen tools on for the
+conversation even when `desktop` is off, and stays on until `/dive off` or `/clear`. Esc stops the current
+step. Three modes, named before the task or taken from the `diveMode` setting:
+
+- `/dive dry-run <task>` looks and writes the steps it would take; the mouse and keyboard are not touched.
+- `/dive guide <task>` walks you through it one step at a time and may point with the mouse; you click.
+- `/dive drive <task>` does it, each action asked about as above.
+
+The mode is held by the permission check, not only asked of the model: in dry-run every action is refused, in
+guide every action but pointing, whatever the approval mode. In drive one message may take at most
+`diveMaxSteps` actions (30); then SEEKER stops and says where it got to, and "continue" gives it as many again.
+Dive works with the Claude Code engine too: the screen tools are lent to it through SEEKER's own tool server
+and pass the same checks. `/dive` is not available from the phone.
+
 ## Install
 
 Needs Node ≥ 22. For local use, also Ollama and a model that supports tool calling.
@@ -1108,6 +1125,7 @@ plain Node.
 | `src/theme.mjs` | the one palette for the terminal and the phone app (amber brand, blue tool at work, purple thinking, green done, red failed); written as 24-bit, 256 or 16 colours depending on the terminal, none with `NO_COLOR` |
 | `src/images.mjs` | images in a conversation: finding the files a message names, loading them, the clipboard, previews and whole pictures for the phone, the Quick Look picture on a file card |
 | `src/desktop.mjs` | seeing and using the Mac's screen: `screen_look` and `screen_act`, the pictures, the controls of the front window, the mouse and keyboard, and the check for actions that send, delete or pay |
+| `src/dive.mjs` | `/dive`: its modes (dry-run, guide, drive), the note the model gets, and the limit the permission check holds |
 | `src/speech.mjs` | cloud voices for talk mode: a piece of a reply spoken by Azure AI Speech with the key kept on the Mac |
 | `src/transfer.mjs` | whole files between the phone and the Mac: encrypted pieces through the relay, the inbox, the files an answer offers for download and what their cards show (a video's length, when it changed) |
 | `src/mascot.mjs` | the robot and the wordmark in the header, and the robot and person by each message, drawn as pixels, with their animation |
