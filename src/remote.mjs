@@ -284,7 +284,7 @@ export function keepRecentPreviews(items, keep = PREVIEWS_KEPT) {
 
 // ── One project folder with its own agent ───────────────────────────────────
 
-const TITLES = { exec: 'Run this command?', write: 'Apply this change?', net: 'Open this address?', other: 'Use this tool?' };
+const TITLES = { exec: 'Run this command?', write: 'Apply this change?', net: 'Open this address?', screen: 'Look at the screen?', control: 'Use the mouse and keyboard?', other: 'Use this tool?' };
 
 /**
  * A saved conversation as the phone's transcript: what was said, and each step taken (without its output,

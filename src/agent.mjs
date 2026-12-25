@@ -1,6 +1,7 @@
 // The agent loop: send the conversation to the model, run whatever tools it
 // asks for, feed the results back, repeat until it answers without a tool call.
 import { MAX_HELPERS, TOOLS, ToolError, clip, toolSpecs, validateArgs } from './tools.mjs';
+import { DESKTOP_TOOLS, desktopEnabled } from './desktop.mjs';
 import path from 'node:path';
 import { describeExternal } from './external-tools.mjs';
 import { SubdirectoryHints } from './context-files.mjs';
@@ -198,7 +199,10 @@ export class Agent {
 
   /** Every tool on offer right now. */
   tools() {
-    return [...TOOLS, ...this.extraTools].filter((t) => !this.withheld.has(t.name));
+    // The screen tools (src/desktop.mjs) when the `desktop` setting is on. Never a helper's: there is one
+    // mouse, and helpers run side by side.
+    const screen = desktopEnabled(this.config) && !this.parent ? DESKTOP_TOOLS : [];
+    return [...TOOLS, ...screen, ...this.extraTools].filter((t) => !this.withheld.has(t.name));
   }
 
   setExtraTools(tools) {

@@ -4,7 +4,8 @@
 // others are asked about in every mode but full access.
 //
 // The modes: 'ask' asks first; 'auto' (--yolo) runs edits and commands but still asks about risky
-// commands, files outside the working folder and secrets; 'full' (--full-access) asks about nothing.
+// commands, files outside the working folder, secrets, and screen actions that send, delete or pay;
+// 'full' (--full-access) asks about nothing.
 // Refusals are not approvals and hold in every mode: SEEKER's own key files, stopping `seeker remote`
 // from inside it, and anything plan mode or a look-only helper may not do.
 import fs from 'node:fs';
@@ -225,6 +226,9 @@ export class Permissions {
     this.bashPrefixes = new Set();
     this.hosts = new Set();
     this.toolNames = new Set();
+    // Answered "always" for the session: looking at the screen, and working its mouse and keyboard (src/desktop.mjs).
+    this.screenAllowed = false;
+    this.controlAllowed = false;
   }
 
   /** True when `name` (memory, skill_manage) may save without the user being asked. */
@@ -287,7 +291,8 @@ export class Permissions {
       // A page to read is asked about as usual. Anything that changes something waits for the plan.
       const looks = tool.risk === 'exec' && !isDangerous(String(args.command ?? '')) && parse(String(args.command ?? ''))?.every((words) => isSafeCommand(words));
       if (looks && secret) return this.#confirm(tool, args, secretWarning, null);
-      if (!looks && tool.risk !== 'net') return { ok: false, reason: refusal };
+      // A page to read and a look at the screen are asked about as usual; working the screen waits for the plan.
+      if (!looks && tool.risk !== 'net' && tool.risk !== 'screen') return { ok: false, reason: refusal };
       if (looks) return { ok: true };
     }
     // Full access: whatever the refusals above let through runs without a question — risky commands,
@@ -319,6 +324,20 @@ export class Permissions {
       } catch {}
       if (this.mode === 'auto' || this.hosts.has(host)) return { ok: true };
       if (host) always = { label: `always allow ${host}`, apply: () => this.hosts.add(host) };
+    } else if (tool.risk === 'screen') {
+      // A screenshot shows whatever is open — other apps, messages, documents — and it goes to the model provider.
+      if (this.mode === 'auto' || this.screenAllowed) return { ok: true };
+      always = { label: 'always allow looking at the screen this session', apply: () => (this.screenAllowed = true) };
+    } else if (tool.risk === 'control') {
+      // The mouse and keyboard act in any app, as the user. One that sends, deletes, pays or publishes
+      // (src/desktop.mjs sensitiveAction) is asked about every time, even in auto mode.
+      let sensitive = null;
+      try {
+        sensitive = (await tool.warning?.(args ?? {})) ?? null;
+      } catch {}
+      if (sensitive) warning = sensitive;
+      else if (this.mode === 'auto' || this.controlAllowed) return { ok: true };
+      else always = { label: 'always allow mouse and keyboard this session (sending, deleting and paying are still asked)', apply: () => (this.controlAllowed = true) };
     }
 
     if (tool.risk === 'learn') {

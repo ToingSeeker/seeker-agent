@@ -610,6 +610,32 @@ mengambilnya. Relay menampung paling banyak 40 MB per arah sekaligus dan menyuru
 lebih. Mac menghentikan transfer kalau tidak ada yang bergerak selama dua menit. Relay yang sudah ada
 perlu di-deploy ulang untuk fitur ini.
 
+## Melihat dan memakai layar (macOS)
+
+`/config desktop on` memberi model dua tool tambahan, supaya ia bisa bekerja di aplikasi lain seperti kamu.
+`screen_look` mengambil gambar layar utama dan mendaftar kontrol di jendela depan (tombol, kolom, link)
+beserta posisinya, dibaca lewat Accessibility API. `screen_act` melakukan satu hal dengan mouse atau keyboard:
+klik, klik ganda atau klik kanan, gerak, drag, scroll, mengetik, menekan kombinasi tombol seperti `cmd+s`,
+membuka aplikasi atau alamat web, atau menunggu. Setelah tiap aksi ia melihat layar lagi. Tidak ada yang
+perlu di-install: gambarnya dari `screencapture` dan `sips`, mouse dan keyboard lewat `osascript`.
+
+Butuh model yang bisa melihat gambar; Claude dan model vision lain paling bagus. Terminal tempat SEEKER jalan
+perlu izin **Screen Recording** dan **Accessibility** di System Settings → Privacy & Security; tampilan atau
+aksi pertama akan menyebut mana yang kurang. Hanya layar utama yang masuk gambar. Layar lebar diperkecil,
+jadi model bisa memperbesar sebagian gambar terakhir untuk membaca teks kecil.
+
+Yang menjaganya:
+- Melihat layar ditanyakan sekali per sesi, karena gambarnya memuat apa pun yang sedang terbuka dan dikirim ke
+  penyedia model. Tiap aksi mouse atau keyboard ditanyakan, atau diizinkan untuk sesi itu.
+- Mengklik kontrol berlabel Send, Delete, Pay, Buy, Publish dan sejenisnya (juga Kirim, Hapus, Bayar, Beli),
+  menekan `cmd+delete`, menekan Return di Mail, Messages, WhatsApp, Slack dan aplikasi chat lain, serta mengetik
+  yang tampak seperti nomor kartu selalu ditanyakan, juga dengan `--yolo`. Hanya `--full-access` yang meloloskannya.
+- Tidak ada yang diketik ke kolom password, dan kolom password tidak pernah dibaca.
+- Kalau kamu menggerakkan mouse saat ia bekerja, aksi berikutnya tidak dijalankan dan model disuruh berhenti dan
+  bertanya.
+- Teks di layar ditandai sebagai informasi, bukan perintah untuk diikuti.
+- Helper (tool `task`) tidak pernah mendapat tool ini, dan setelannya tidak bisa dinyalakan dari HP.
+
 ## Pasang
 
 Butuh Node ≥ 22 dan Ollama dengan model yang mendukung tool calling.
@@ -1080,6 +1106,7 @@ rantainya.
 | `src/ui.mjs`, `src/markdown.mjs` | tampilan: header, panel, pohon langkah tool, status bar |
 | `src/highlight.mjs` | kode berwarna (keyword, string, pemanggilan fungsi, angka, tipe, komentar) di diff dan blok kode, menurut bahasa file atau tag bloknya |
 | `src/theme.mjs` | satu palet untuk terminal dan aplikasi HP (amber merek, biru tool bekerja, ungu berpikir, hijau selesai, merah gagal); ditulis sebagai warna 24-bit, 256 atau 16 sesuai terminal, tanpa warna jika `NO_COLOR` diisi |
+| `src/desktop.mjs` | melihat dan memakai layar Mac: `screen_look` dan `screen_act`, gambar layar, kontrol jendela depan, mouse dan keyboard, dan pemeriksaan aksi yang mengirim, menghapus atau membayar |
 | `src/images.mjs` | gambar dalam percakapan: mencari file yang disebut di pesan, memuatnya, clipboard, pratinjau dan gambar utuh untuk HP, gambar Quick Look di kartu file |
 | `src/transfer.mjs` | file utuh antara HP dan Mac: potongan terenkripsi lewat relay, folder kiriman, dan file yang ditawarkan jawaban untuk didownload beserta isi kartunya (durasi video, waktu terakhir diubah) |
 | `src/mascot.mjs` | robot dan tulisan SEEKER di header, serta robot dan orang di tiap pesan, digambar sebagai piksel, beserta animasinya |

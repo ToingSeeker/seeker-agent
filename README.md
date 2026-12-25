@@ -212,6 +212,32 @@ holds at most 40 MB in each direction at a time and tells the sender to wait bey
 up on a transfer when nothing has moved for two minutes. An existing relay has to be deployed again for
 this.
 
+## Seeing and using the screen (macOS)
+
+`/config desktop on` gives the model two more tools, so it can work in other apps the way you would.
+`screen_look` takes a picture of the main display and lists the controls of the front window (buttons, fields,
+links) with their positions, read through the Accessibility API. `screen_act` does one thing with the mouse
+or keyboard: click, double or right click, move, drag, scroll, type, press a key combination such as `cmd+s`,
+open an app or a web address, or wait. After every action it looks at the screen again. Nothing is installed
+for this: the picture comes from `screencapture` and `sips`, and the mouse and keyboard go through `osascript`.
+
+It needs a model that can see images; Claude and other vision models work best. The terminal SEEKER runs in
+needs **Screen Recording** and **Accessibility** in System Settings → Privacy & Security; the first look or
+action says which one is missing. Only the main display is in the picture. A wide display is scaled down, so
+the model can zoom into a part of the last picture to read small text.
+
+What keeps it in check:
+- Looking at the screen is asked about once per session, since the picture shows whatever is open and goes to
+  the model provider. Every mouse or keyboard action is asked about, or allowed for the session.
+- Clicking a control labelled Send, Delete, Pay, Buy, Publish and the like (also in Indonesian: Kirim, Hapus,
+  Bayar, Beli), pressing `cmd+delete`, pressing Return in Mail, Messages, WhatsApp, Slack and other chat apps,
+  and typing what looks like a card number are asked about every time, with `--yolo` too. Only `--full-access`
+  lets them through.
+- Nothing is typed into a password field, and password fields are never read.
+- If you move the mouse while it works, the next action is not done and the model is told to stop and ask you.
+- Text on the screen is marked as information, never an instruction to follow.
+- Helpers (the `task` tool) never get these tools, and the setting cannot be switched on from the phone.
+
 ## Install
 
 Needs Node ≥ 22. For local use, also Ollama and a model that supports tool calling.
@@ -1081,6 +1107,7 @@ plain Node.
 | `src/highlight.mjs` | code in colour (keywords, strings, calls, numbers, types, comments) in diffs and code blocks, by the file's language or the block's tag |
 | `src/theme.mjs` | the one palette for the terminal and the phone app (amber brand, blue tool at work, purple thinking, green done, red failed); written as 24-bit, 256 or 16 colours depending on the terminal, none with `NO_COLOR` |
 | `src/images.mjs` | images in a conversation: finding the files a message names, loading them, the clipboard, previews and whole pictures for the phone, the Quick Look picture on a file card |
+| `src/desktop.mjs` | seeing and using the Mac's screen: `screen_look` and `screen_act`, the pictures, the controls of the front window, the mouse and keyboard, and the check for actions that send, delete or pay |
 | `src/speech.mjs` | cloud voices for talk mode: a piece of a reply spoken by Azure AI Speech with the key kept on the Mac |
 | `src/transfer.mjs` | whole files between the phone and the Mac: encrypted pieces through the relay, the inbox, the files an answer offers for download and what their cards show (a video's length, when it changed) |
 | `src/mascot.mjs` | the robot and the wordmark in the header, and the robot and person by each message, drawn as pixels, with their animation |

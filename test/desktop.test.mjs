@@ -1,0 +1,259 @@
+// The screen tools (src/desktop.mjs): what they send to osascript, how pixels become points, and
+// which actions are asked about. Nothing here touches the real screen: osascript and the programs
+// that take and shrink the picture are faked.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+process.env.SEEKER_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-desktop-home-'));
+const { DESKTOP_TOOLS, Desktop, PASSWORD_FIELD, PAUSED, UNTRUSTED_NOTE, desktopEnabled, elementAt, parseKeys, sensitiveAction, setDesktop } = await import('../src/desktop.mjs');
+const { Permissions } = await import('../src/permissions.mjs');
+const { Agent } = await import('../src/agent.mjs');
+const { DEFAULTS, SETTINGS } = await import('../src/config.mjs');
+const { createProvider } = await import('../src/providers.mjs');
+
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+const look = DESKTOP_TOOLS.find((t) => t.name === 'screen_look');
+const act = DESKTOP_TOOLS.find((t) => t.name === 'screen_act');
+
+/**
+ * A Desktop over a fake Mac: a 2880x1200-point main display, a front app with the given controls,
+ * and a mouse that stays where the last action put it unless `moveMouse` is called.
+ */
+function fakeMac({ app = 'TextEdit', elements = [], focus = { role: 'AXTextArea', subrole: null }, window = { name: 'Untitled', x: 100, y: 100, w: 800, h: 600 } } = {}) {
+  const state = { mouse: { x: 10, y: 10 }, acts: [], execs: [], infos: [] };
+  const osa = async (script, arg) => {
+    if (arg.kind) {
+      if (arg.expect && (Math.abs(arg.expect.x - state.mouse.x) > 4 || Math.abs(arg.expect.y - state.mouse.y) > 4)) return JSON.stringify({ moved: true, mouse: state.mouse });
+      state.acts.push(arg);
+      if (arg.x !== undefined) state.mouse = { x: arg.tx ?? arg.x, y: arg.ty ?? arg.y };
+      return JSON.stringify({ mouse: state.mouse });
+    }
+    state.infos.push(arg);
+    return JSON.stringify({ screen: { w: 2880, h: 1200 }, mouse: state.mouse, app, ...(arg.focus && { focus }), ...(arg.elements && { window, elements }) });
+  };
+  const exec = async (file, args) => {
+    state.execs.push([file, ...args]);
+    if (file.endsWith('screencapture')) fs.writeFileSync(args.at(-1), 'png');
+    if (file.endsWith('sips')) fs.writeFileSync(args[args.indexOf('--out') + 1], JPEG);
+    return '';
+  };
+  const desktop = new Desktop({ osa, exec, settle: 0, platform: 'darwin' });
+  return { desktop, state, moveMouse: (x, y) => (state.mouse = { x, y }) };
+}
+
+const SEND = { role: 'AXButton', name: 'Send', x: 1440, y: 600, w: 120, h: 48 };
+const FIELD = { role: 'AXTextField', name: 'To', value: 'ana@example.com', x: 200, y: 200, w: 600, h: 40 };
+const SECRET = { role: 'AXTextField', secure: true, name: '', value: null, x: 200, y: 300, w: 600, h: 40 };
+
+test('desktop: off unless the setting is on, on a Mac, and never from the phone', () => {
+  assert.equal(DEFAULTS.desktop, false);
+  assert.equal(desktopEnabled({ desktop: true }, 'darwin'), true);
+  assert.equal(desktopEnabled({ desktop: true }, 'linux'), false);
+  assert.equal(desktopEnabled({ desktop: 'true' }, 'darwin'), false);
+  assert.equal(desktopEnabled({}, 'darwin'), false);
+  assert.equal(SETTINGS.desktop.terminalOnly, true, 'control of the mouse is switched on at the Mac');
+  assert.equal(SETTINGS.desktop.parse('on'), true);
+});
+
+test('desktop: a look fits the display into the picture, lists the controls in its pixels and marks the screen as untrusted', async () => {
+  const { desktop, state } = fakeMac({ elements: [SEND, FIELD, SECRET, { ...SEND, name: 'Elsewhere', x: -900 }] });
+  const result = await desktop.look();
+  // 2880 points wide into 1440 pixels: half size.
+  assert.equal(desktop.last.scale, 0.5);
+  const sips = state.execs.find(([file]) => file.endsWith('sips'));
+  assert.deepEqual(sips.slice(sips.indexOf('-z'), sips.indexOf('-z') + 3), ['-z', '600', '1440']);
+  assert.ok(state.execs.find(([file]) => file.endsWith('screencapture')).includes('-x'), 'no shutter sound');
+  assert.equal(result.images[0].mime, 'image/jpeg');
+  assert.equal(Buffer.from(result.images[0].data, 'base64').length, JPEG.length);
+  assert.match(result.output, /Screen: 1440x600 pixels/);
+  assert.match(result.output, /\[1\] button "Send" at 750,312 \(60x24\)/, 'the middle of the button, in pixels');
+  assert.match(result.output, /\[2\] text field "To" value "ana@example.com" at 250,110/);
+  assert.match(result.output, /\[3\] text field \(password field\)/);
+  assert.doesNotMatch(result.output, /Elsewhere/, 'a control on another display cannot be aimed at');
+  assert.ok(result.output.includes(UNTRUSTED_NOTE));
+  // The temporary pictures are gone.
+  assert.ok(!fs.existsSync(path.dirname(state.execs[0].at(-1))));
+});
+
+test('desktop: actions are aimed in picture pixels and done in screen points, by position or by control', async () => {
+  const { desktop, state } = fakeMac({ elements: [SEND] });
+  await assert.rejects(desktop.act({ action: 'click', x: 1, y: 1 }), /Look at the screen first/);
+  await desktop.look();
+  const done = await desktop.act({ action: 'click', x: 100, y: 50 });
+  // The first action has no earlier one to compare the mouse with; the next ones do.
+  assert.deepEqual(state.acts.at(-1), { kind: 'click', x: 200, y: 100, clicks: 1, button: 'left', expect: null });
+  assert.match(done.output, /^Done: click at 100,50\. The screen now:\nScreen:/, 'each action ends with a fresh look');
+  assert.equal(done.images.length, 1);
+  await desktop.act({ action: 'double_click', element: 1 });
+  assert.deepEqual([state.acts.at(-1).x, state.acts.at(-1).y, state.acts.at(-1).clicks], [1500, 624, 2]);
+  await desktop.act({ action: 'right_click', element: 1 });
+  assert.equal(state.acts.at(-1).button, 'right');
+  await assert.rejects(desktop.act({ action: 'click', element: 9 }), /no control 9/);
+  await desktop.act({ action: 'drag', x: 10, y: 10, to_x: 20, to_y: 30 });
+  assert.deepEqual(state.acts.at(-1), { kind: 'drag', x: 20, y: 20, tx: 40, ty: 60, expect: state.acts.at(-1).expect });
+  await desktop.act({ action: 'scroll', dy: 3 });
+  assert.deepEqual([state.acts.at(-1).x, state.acts.at(-1).y, state.acts.at(-1).dy], [1440, 600, 3], 'without a place, the middle of the screen');
+  await assert.rejects(desktop.act({ action: 'scroll' }), /"dy"/);
+  await desktop.act({ action: 'press', keys: 'cmd+shift+s' });
+  assert.deepEqual(state.acts.at(-1), { kind: 'press', key: 's', modifiers: ['command down', 'shift down'], expect: state.mouse });
+  await desktop.act({ action: 'type', text: 'halo\ndunia' });
+  assert.equal(state.acts.at(-1).text, 'halo\ndunia');
+  await assert.rejects(desktop.act({ action: 'jump' }), /Unknown action "jump"/);
+});
+
+test('desktop: open takes an app name or a web address, nothing that could be a command', async () => {
+  const { desktop, state } = fakeMac();
+  await desktop.look();
+  await desktop.act({ action: 'open', app: 'TextEdit' });
+  assert.deepEqual(state.execs.find(([file]) => file === '/usr/bin/open'), ['/usr/bin/open', '-a', 'TextEdit']);
+  await desktop.act({ action: 'open', url: 'https://example.com/a?b=c' });
+  assert.ok(state.execs.some((e) => e[0] === '/usr/bin/open' && e[1] === 'https://example.com/a?b=c'));
+  for (const bad of [{ url: 'file:///etc/passwd' }, { url: 'javascript:alert(1)' }, { app: 'TextEdit; rm -rf ~' }, { app: '/Applications/X.app/../../bin/sh' }, {}]) {
+    await assert.rejects(desktop.act({ action: 'open', ...bad }), /"(url|app)"/, JSON.stringify(bad));
+  }
+});
+
+test('desktop: when the user moves the mouse the action is not done, and the model is told to stop', async () => {
+  const { desktop, state, moveMouse } = fakeMac();
+  await desktop.look();
+  await desktop.act({ action: 'click', x: 100, y: 100 });
+  const count = state.acts.length;
+  moveMouse(900, 700);
+  await assert.rejects(desktop.act({ action: 'click', x: 120, y: 100 }), (err) => err.message === PAUSED);
+  assert.equal(state.acts.length, count, 'the click did not happen');
+  // Once the model has been told, the user may say go on: the next action goes ahead from where the mouse is.
+  await desktop.act({ action: 'click', x: 120, y: 100 });
+  assert.equal(state.acts.length, count + 1);
+});
+
+test('desktop: nothing is typed into a password field', async () => {
+  const { desktop, state } = fakeMac({ focus: { role: 'AXTextField', subrole: 'AXSecureTextField' } });
+  await desktop.look();
+  await assert.rejects(desktop.act({ action: 'type', text: 'hunter2' }), (err) => err.message === PASSWORD_FIELD);
+  await assert.rejects(desktop.act({ action: 'press', keys: 'a' }), (err) => err.message === PASSWORD_FIELD);
+  assert.equal(state.acts.length, 0);
+  await desktop.act({ action: 'press', keys: 'tab' });
+  assert.equal(state.acts.at(-1).kind, 'press', 'named keys still move on from the field');
+});
+
+test('desktop: keys are read as a combination, and a mistake is explained', () => {
+  assert.deepEqual(parseKeys('Cmd + S'), { key: 's', modifiers: ['command down'] });
+  assert.deepEqual(parseKeys('return'), { key: 'return', code: 36, modifiers: [] });
+  assert.deepEqual(parseKeys('ctrl+opt+delete'), { key: 'delete', code: 51, modifiers: ['control down', 'option down'] });
+  assert.deepEqual(parseKeys('cmd++'), { key: '+', modifiers: ['command down'] });
+  assert.deepEqual(parseKeys('+'), { key: '+', modifiers: [] });
+  assert.throws(() => parseKeys('hyper+s'), /"hyper" is not a modifier/);
+  assert.throws(() => parseKeys('cmd+banana'), /"banana" is not a key/);
+  assert.throws(() => parseKeys(''), /required/);
+});
+
+test('desktop: actions that send, delete, pay or publish are named', () => {
+  const send = { ...SEND, id: 1 };
+  assert.match(sensitiveAction({ action: 'click', element: 1 }, { app: 'Mail', element: send }), /clicks "Send" in Mail/);
+  assert.match(sensitiveAction({ action: 'click' }, { app: 'Safari', element: { name: 'Bayar sekarang' } }), /pay/);
+  assert.match(sensitiveAction({ action: 'press', keys: 'cmd+delete' }, { app: 'Finder' }), /Bin/);
+  assert.match(sensitiveAction({ action: 'press', keys: 'return' }, { app: 'WhatsApp' }), /send a message/);
+  assert.match(sensitiveAction({ action: 'type', text: 'see you\n' }, { app: 'Messages' }), /send a message/);
+  assert.match(sensitiveAction({ action: 'type', text: '4111 1111 1111 1111' }, { app: 'Safari' }), /card/);
+  assert.equal(sensitiveAction({ action: 'press', keys: 'return' }, { app: 'TextEdit' }), null);
+  assert.equal(sensitiveAction({ action: 'click' }, { app: 'Mail', element: { name: 'Inbox' } }), null);
+  assert.equal(sensitiveAction({ action: 'type', text: 'line one\nline two' }, { app: 'TextEdit' }), null);
+  assert.equal(elementAt([{ x: 0, y: 0, w: 100, h: 100, name: 'big' }, { x: 10, y: 10, w: 20, h: 20, name: 'small' }], { x: 15, y: 15 }).name, 'small');
+});
+
+test('desktop: looking is asked once a session, acting is asked, and sensitive actions are asked even in auto mode', async () => {
+  const { desktop } = fakeMac({ app: 'Mail', elements: [SEND] });
+  setDesktop(desktop);
+  await desktop.look();
+  const asked = [];
+  const ask = async (q) => (asked.push(q), q.always ? 'a' : 'y');
+  const p = new Permissions({ mode: 'ask', cwd: os.tmpdir(), ask });
+  assert.equal((await p.check(look, {})).ok, true);
+  assert.match(asked[0].always, /looking at the screen/);
+  assert.equal((await p.check(look, {})).ok, true);
+  assert.equal(asked.length, 1, 'answered "always" for the session');
+  assert.equal((await p.check(act, { action: 'click', x: 10, y: 10 })).ok, true);
+  assert.match(asked[1].always, /mouse and keyboard/);
+  assert.equal((await p.check(act, { action: 'press', keys: 'cmd+s' })).ok, true);
+  assert.equal(asked.length, 2);
+  // Clicking Send is asked about again, with the reason and no "always".
+  assert.equal((await p.check(act, { action: 'click', element: 1 })).ok, true);
+  assert.equal(asked.length, 3);
+  assert.match(asked[2].warning, /clicks "Send" in Mail/);
+  assert.equal(asked[2].always, null);
+
+  const auto = [];
+  const yolo = new Permissions({ mode: 'auto', cwd: os.tmpdir(), ask: async (q) => (auto.push(q), 'n') });
+  assert.equal((await yolo.check(look, {})).ok, true);
+  assert.equal((await yolo.check(act, { action: 'click', x: 10, y: 10 })).ok, true);
+  const declined = await yolo.check(act, { action: 'click', element: 1 });
+  assert.equal(declined.ok, false);
+  assert.equal(auto.length, 1, 'only the sensitive one was asked');
+
+  // Nobody to ask: refused. Plan mode: looking is asked, acting waits for the plan.
+  assert.equal((await new Permissions({ mode: 'ask', cwd: os.tmpdir(), ask: null }).check(act, { action: 'click', x: 1, y: 1 })).ok, false);
+  const plan = new Permissions({ mode: 'ask', cwd: os.tmpdir(), ask: async () => 'y' });
+  plan.planning = true;
+  assert.equal((await plan.check(look, {})).ok, true);
+  const refused = await plan.check(act, { action: 'click', x: 1, y: 1 });
+  assert.equal(refused.ok, false);
+  assert.match(refused.reason, /plan mode/);
+  assert.equal((await new Permissions({ mode: 'full', cwd: os.tmpdir(), ask: null }).check(act, { action: 'click', element: 1 })).ok, true, 'full access asks about nothing');
+  setDesktop(null);
+});
+
+test('desktop: the tools need a model that can see', async () => {
+  await assert.rejects(look.run({}, { vision: false }), /cannot see images/);
+  await assert.rejects(act.run({ action: 'wait' }, { vision: false }), /cannot see images/);
+});
+
+/** A scripted stand-in for Ollama with a vision model. */
+async function fakeOllama(replies) {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d)).on('end', () => {
+      const sent = body ? JSON.parse(body) : {};
+      if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['completion', 'tools', 'vision'] }));
+      requests.push(sent);
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' }).end((replies.shift() ?? [{ message: { content: 'out of script' }, done: true }]).map((c) => JSON.stringify(c)).join('\n'));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { host: `http://127.0.0.1:${server.address().port}`, requests, close: () => server.close() };
+}
+
+test('desktop: the agent offers the tools only when switched on, and the picture reaches the model', async () => {
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-desktop-')));
+  const { desktop } = fakeMac({ elements: [SEND] });
+  setDesktop(desktop);
+  const call = (name, args) => [{ message: { content: '', tool_calls: [{ function: { name, arguments: args } }] }, done: true, prompt_eval_count: 10, eval_count: 5 }];
+  const server = await fakeOllama([call('screen_look', {}), [{ message: { content: 'I see TextEdit.' }, done: true, prompt_eval_count: 10, eval_count: 5 }]]);
+  try {
+    const ui = new Proxy({}, { get: (_, key) => (key === 'answerStream' ? () => ({ push() {}, flush() {} }) : key === 'c' ? new Proxy({}, { get: () => (x) => String(x) }) : key === 'screen' ? undefined : () => {}) });
+    const make = (desktopOn) => {
+      const config = { ...DEFAULTS, host: server.host, model: 'vision-model', review: false, checkpoints: false, bundledSkills: false, desktop: desktopOn };
+      return new Agent({ config, ui, permissions: new Permissions({ mode: 'auto', cwd, ask: null }), provider: createProvider('ollama', config), info: { tools: true, thinking: false, vision: true, context: null }, cwd });
+    };
+    assert.ok(!make(false).tools().some((t) => t.name.startsWith('screen_')));
+    const agent = make(process.platform === 'darwin');
+    if (process.platform !== 'darwin') return; // the tools are macOS only
+    assert.ok(agent.tools().some((t) => t.name === 'screen_act'));
+    const helper = make(true);
+    helper.parent = agent;
+    assert.ok(!helper.tools().some((t) => t.name.startsWith('screen_')), 'helpers never get the mouse');
+    await agent.runTurn('what is on my screen?');
+    const second = server.requests[1];
+    const toolMessage = second.messages.find((m) => m.role === 'tool');
+    assert.match(toolMessage.content, /Screen: 1440x600 pixels/);
+    // Ollama takes pictures only on user messages: the screenshot follows the tool result as one.
+    const picture = second.messages.slice(second.messages.indexOf(toolMessage)).find((m) => m.images?.length);
+    assert.deepEqual(picture?.images, [JPEG.toString('base64')], 'the screenshot is attached for the model');
+  } finally {
+    server.close();
+    setDesktop(null);
+  }
+});
