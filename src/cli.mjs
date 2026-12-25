@@ -780,10 +780,36 @@ export async function main(argv) {
   }
 
 
+  // A dive's voice (src/dive-voice.mjs), while the message box waits: the last reply read aloud, then the
+  // microphone listened to; what is heard comes back from readInput as { voice }. Typing anything stops both.
+  let spokenReply = null;
+  const diveVoiceRound = async () => {
+    const dive = permissions.dive;
+    if (!dive?.voice?.speak && !dive?.voice?.listen) return null;
+    const { voiceRound } = await import('./dive-voice.mjs');
+    const round = voiceRound({ dive, reply: lastReply(), spoken: spokenReply, config, term, ui, isCurrent: () => permissions.dive === dive });
+    spokenReply = round.spoken;
+    return round.controller;
+  };
+
   for (;;) {
     ui.ensureNewline();
+    const voiceRound = await diveVoiceRound();
     const input = await term.readInput({ placeholder: 'Ask Seeker to build, fix, or explore…', suggest, complete, picker });
+    voiceRound?.abort();
     if (input === null) break;
+    if (typeof input === 'object' && typeof input.voice === 'string') {
+      // Heard on the Mac's microphone in a dive: words for the model, never a /command or a `!` line.
+      const { isStopCommand } = await import('./dive-voice.mjs');
+      ui.userEcho(`(voice) ${input.voice}`);
+      if (isStopCommand(input.voice)) {
+        await runCommand('/dive off', { agent, ui, term, config, permissions, session, hub, mods, autonomy: getAutonomy }).catch((err) => ui.error(`  ${err.message}`));
+        continue;
+      }
+      await turn(input.voice);
+      await pursueGoal();
+      continue;
+    }
     if (typeof input === 'object') {
       // Sent from the phone: never a `!` shell line. A /command or /skill runs as it would typed here, minus
       // what needs this terminal (a picker) or must not come from a phone (runPhoneCommand says which).

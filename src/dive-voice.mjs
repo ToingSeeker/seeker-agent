@@ -1,0 +1,217 @@
+// Voice for /dive (src/dive.mjs), on this Mac: SEEKER reads each dive reply aloud, then listens on the Mac's
+// microphone for what to do next, so a dive can be run hands-free.
+//
+//   speaking   macOS `say` (offline), in the voice named by diveSayVoice; an Azure voice name there
+//              (id-ID-ArdiNeural) is spoken by Azure AI Speech (src/speech.mjs) and played with `afplay`.
+//   listening  ffmpeg records the default microphone (avfoundation) and stops once the user pauses
+//              (its silencedetect filter, read live); the recording is turned into text by voiceEngine
+//              (src/transcribe.mjs) and deleted.
+// What is heard goes to the model as words, never as a /command. "stop" (or "berhenti", "selesai") said by
+// itself ends the dive. Typing anything in the message box stops the voice and the listening at once.
+// The voice is switched on per dive with /dive voice, or for every dive with diveVoice in /config.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { isAzureVoice, synthesize } from './speech.mjs';
+import { chooseEngine, findProgram, transcribe } from './transcribe.mjs';
+
+export const MAX_SPOKEN_CHARS = 1200;
+const QUIET_DB = -35; // below this the room is quiet; a voice close to a Mac's microphone is well above
+const PAUSE_S = 1.3; // a pause this long ends what was said
+const WAIT_MS = 60_000; // how long to wait for someone to start speaking
+const MAX_S = 45; // the longest one thing said may be
+
+/**
+ * A reply as it should be said: no code blocks, links read by their text, no markdown marks, cut at a
+ * sentence end within `max` characters. '' when nothing is left to say.
+ */
+export function spokenText(markdown, max = MAX_SPOKEN_CHARS) {
+  let text = String(markdown ?? '')
+    .replace(/```[\s\S]*?(```|$)/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/\|/g, ' ')
+    .replace(/(\*\*|__|\*|_|~~)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s*\n\s*/g, '\n')
+    .trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const end = Math.max(...['. ', '! ', '? ', '.\n', '!\n', '?\n', '\n'].map((mark) => cut.lastIndexOf(mark)));
+  text = end > max / 3 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '');
+  return text.trim();
+}
+
+// Said by itself, each of these ends the dive.
+const STOP = /^(?:(?:ok(?:e|ay)?|oke|sudah|udah)\s+)?(?:stop|berhenti|selesai|cukup|stop dive|dive off|end dive|that'?s all)(?:\s+(?:dulu|aja|saja|ya|please|now))?$/;
+
+/** Whether `text`, as heard, is the user saying to end the dive. */
+export const isStopCommand = (text) => STOP.test(String(text ?? '').toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim());
+
+/** What one line of ffmpeg's silencedetect output says: { kind: 'start'|'end', at: seconds } or null. */
+export function silenceEvent(line) {
+  const m = /silence_(start|end):\s*(-?[\d.]+)/.exec(line);
+  return m ? { kind: m[1], at: Number(m[2]) } : null;
+}
+
+const childDone = (child) =>
+  new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', (code, sig) => resolve({ code, sig }));
+  });
+
+/**
+ * Reads `text` aloud on this Mac and resolves when it has been said, or at once when `signal` aborts
+ * (the voice stops mid-word). Throws with a sentence fit to show when it cannot.
+ */
+export async function speak(text, config = {}, { signal, spawnImpl = spawn, env = process.env, fetchImpl = fetch } = {}) {
+  const said = String(text ?? '').trim();
+  if (!said || signal?.aborted) return;
+  const voice = String(config.diveSayVoice ?? '').trim();
+  let child;
+  let tmp = null;
+  try {
+    if (isAzureVoice(voice)) {
+      const { data } = await synthesize(said, voice, config, { env, fetchImpl });
+      if (signal?.aborted) return;
+      tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-say-'));
+      fs.writeFileSync(path.join(tmp, 'reply.mp3'), data);
+      child = spawnImpl('afplay', [path.join(tmp, 'reply.mp3')], { stdio: 'ignore' });
+    } else {
+      // The text goes in on stdin, so nothing in it can be read as an option of `say`.
+      child = spawnImpl('say', voice ? ['-v', voice] : [], { stdio: ['pipe', 'ignore', 'pipe'] });
+      child.stdin.on('error', () => {});
+      child.stdin.end(said);
+    }
+    let stderr = '';
+    child.stderr?.on('data', (d) => (stderr += d));
+    const stop = () => child.kill('SIGTERM');
+    signal?.addEventListener('abort', stop, { once: true });
+    const { code } = await childDone(child).finally(() => signal?.removeEventListener('abort', stop));
+    if (code && !signal?.aborted) throw new Error(stderr.trim().split('\n').at(-1) || `${isAzureVoice(voice) ? 'afplay' : 'say'} failed (exit ${code})`);
+  } finally {
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Records the default microphone into `file` until the user has said something and paused.
+ * @returns {Promise<boolean>} whether anything was said (false: nobody spoke within `waitMs`, or aborted)
+ */
+export async function record(file, { signal, ffmpeg = 'ffmpeg', spawnImpl = spawn, waitMs = WAIT_MS, maxSeconds = MAX_S, quietDb = QUIET_DB, pauseS = PAUSE_S } = {}) {
+  if (signal?.aborted) return false;
+  const args = ['-hide_banner', '-nostdin', '-loglevel', 'info', '-f', 'avfoundation', '-i', ':default', '-af', `silencedetect=noise=${quietDb}dB:d=${pauseS}`, '-ac', '1', '-ar', '16000', '-t', String(maxSeconds), '-y', file];
+  const child = spawnImpl(ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  let heard = false; // speech began after a quiet start
+  let quietStart = false; // the recording began quiet
+  let spoke = false; // something was said and has ended
+  let tail = '';
+  let buffered = '';
+  let stopped = false; // ended by us, not by ffmpeg itself (it exits 255 after SIGINT)
+  // SIGINT lets ffmpeg finish the file properly.
+  const finish = () => {
+    stopped = true;
+    child.kill('SIGINT');
+  };
+  child.stderr.on('data', (chunk) => {
+    buffered += chunk;
+    const lines = buffered.split(/[\r\n]/);
+    buffered = lines.pop();
+    for (const line of lines) {
+      if (line.trim()) tail = `${tail}\n${line}`.split('\n').slice(-4).join('\n');
+      const event = silenceEvent(line);
+      if (!event) continue;
+      if (event.kind === 'end') heard = true;
+      else if (heard || event.at > 0.5) {
+        spoke = true;
+        finish();
+      } else quietStart = true;
+    }
+  });
+  const waited = setTimeout(() => quietStart && !heard && finish(), waitMs);
+  signal?.addEventListener('abort', finish, { once: true });
+  const { code } = await childDone(child).finally(() => {
+    clearTimeout(waited);
+    signal?.removeEventListener('abort', finish);
+  });
+  if (signal?.aborted) return false;
+  // Ended by itself with an error: the microphone could not be opened. (Running for maxSeconds exits 0.)
+  if (code && !stopped) {
+    throw new Error(`The microphone could not be recorded (${tail.trim().split('\n').at(-1) || `ffmpeg exit ${code}`}). Allow your terminal app in System Settings → Privacy & Security → Microphone.`);
+  }
+  return spoke || heard || (!quietStart && fs.existsSync(file));
+}
+
+/**
+ * Listens once on the Mac's microphone and returns what was said as text, or '' when nothing was.
+ * Throws with a sentence fit to show when it cannot listen (no ffmpeg, no voice engine, no microphone).
+ */
+export async function hear(config = {}, { signal, env = process.env, spawnImpl = spawn, transcribeImpl = transcribe, waitMs, onHeard } = {}) {
+  const setup = chooseEngine(config, { env });
+  if (!setup.engine) throw new Error(setup.reason);
+  const ffmpeg = findProgram('ffmpeg', env.PATH);
+  if (!ffmpeg) throw new Error('Listening needs ffmpeg on the Mac: brew install ffmpeg.');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-hear-'));
+  try {
+    const file = path.join(dir, 'said.wav');
+    const said = await record(file, { signal, ffmpeg, spawnImpl, waitMs });
+    if (!said || signal?.aborted || !fs.existsSync(file)) return '';
+    onHeard?.();
+    try {
+      return (await transcribeImpl(file, config, { env })).text;
+    } catch (err) {
+      if (/Nothing was heard/.test(err.message)) return '';
+      throw err;
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * One round of a dive's voice while the message box waits: `reply` read aloud (unless it was the last one
+ * read), then the microphone listened to, and what is heard handed to `term.inject({ voice })` (or typed into
+ * the box when it cannot be). Typing anything aborts the round. A part that fails is switched off for the
+ * dive, with a warning. Returns { controller, done, spoken }: abort the controller when the box is closed;
+ * `spoken` is the reply now read aloud, for the next round.
+ */
+export function voiceRound({ dive, reply, spoken = null, config = {}, term, ui, isCurrent = () => true, speakImpl = speak, hearImpl = hear, pollMs = 200 }) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const result = { controller, spoken, done: Promise.resolve() };
+  if (!dive?.voice?.speak && !dive?.voice?.listen) return result;
+  const typing = setInterval(() => term.reading?.text() && controller.abort(), pollMs);
+  typing.unref?.();
+  result.done = (async () => {
+    if (dive.voice.speak && reply && reply !== spoken) {
+      result.spoken = reply;
+      try {
+        await speakImpl(spokenText(reply), config, { signal });
+      } catch (err) {
+        dive.voice.speak = false;
+        ui.warn(`  Reading aloud is off for this dive: ${err.message}`);
+      }
+    }
+    if (!dive.voice.listen || signal.aborted || !isCurrent()) return;
+    ui.notice('  Listening… speak, then pause. Type anything to stop; say "stop" to end the dive.');
+    let text;
+    try {
+      text = await hearImpl(config, { signal, onHeard: () => !signal.aborted && ui.notice('  Turning it into text…') });
+    } catch (err) {
+      dive.voice.listen = false;
+      return ui.warn(`  Listening is off for this dive: ${err.message}`);
+    }
+    if (signal.aborted) return;
+    if (!text) return ui.notice('  Nothing heard. Press Enter on an empty line to listen again.');
+    if (!term.inject({ voice: text })) term.typeIn(text);
+  })()
+    .catch((err) => ui.warn(`  Dive voice: ${err.message}`))
+    .finally(() => clearInterval(typing));
+  return result;
+}

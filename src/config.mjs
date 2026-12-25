@@ -103,6 +103,10 @@ export const DEFAULTS = {
   // /dive (src/dive.mjs): the mode used when none is named, and how many screen actions one message may take.
   diveMode: 'drive',
   diveMaxSteps: 30,
+  // A dive's voice (src/dive-voice.mjs): off, speak (replies read aloud), listen (the Mac's microphone), or on (both);
+  // and the voice that reads: a macOS `say` voice name, an Azure voice name, or '' for the system voice.
+  diveVoice: 'off',
+  diveSayVoice: '',
 };
 
 /**
@@ -154,6 +158,8 @@ export const SETTINGS = {
   desktop: { parse: bool, help: "let SEEKER see and use this Mac's screen, mouse and keyboard (macOS; needs Screen Recording + Accessibility)", terminalOnly: true },
   diveMode: { parse: (v) => (['dry-run', 'guide', 'drive'].includes(v.toLowerCase()) ? v.toLowerCase() : undefined), help: '/dive without a mode: dry-run (only write the steps), guide (point, you click) or drive (do it)', terminalOnly: true },
   diveMaxSteps: { parse: int(1), help: 'screen actions /dive may take per message before it stops and reports', terminalOnly: true },
+  diveVoice: { parse: (v) => (['off', 'speak', 'listen', 'on'].includes(v.toLowerCase()) ? v.toLowerCase() : undefined), help: "every dive's voice: speak (read replies aloud), listen (on the Mac's mic), on (both) or off", terminalOnly: true },
+  diveSayVoice: { parse: (v) => (['', 'default', 'none', '-'].includes(v.trim().toLowerCase()) ? '' : /^[\w .()'-]{1,80}$/.test(v.trim()) ? v.trim() : undefined), help: 'voice that reads dive replies: a macOS voice (say -v ?), an Azure voice (id-ID-ArdiNeural), or "default"', terminalOnly: true },
   apiKeys: { parse: () => undefined, help: 'API keys of the cloud providers: Enter to choose one and paste its key', opens: true, terminalOnly: true },
   telegramToken: {
     parse: (v) => (['none', 'off', '-'].includes(v.trim().toLowerCase()) ? '' : /^\d{5,}:[\w-]{30,}$/.test(v.trim()) ? v.trim() : undefined),

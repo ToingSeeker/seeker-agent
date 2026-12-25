@@ -255,6 +255,20 @@ guide every action but pointing, whatever the approval mode. In drive one messag
 Dive works with the Claude Code engine too: the screen tools are lent to it through SEEKER's own tool server
 and pass the same checks. `/dive` is not available from the phone.
 
+**Dive by voice.** `/dive voice on` makes the dive hands-free on the Mac: each reply is read aloud, then SEEKER
+listens on the Mac's microphone, and once you pause what you said is sent as the next message. `speak` only
+reads aloud, `listen` only listens, `off` stops both; `diveVoice` in `/config` gives every dive one of these.
+Typing anything in the message box stops the voice and the listening at once; after "Nothing heard", Enter on
+an empty line listens again. Saying just "stop" (or "berhenti", "selesai") ends the dive. What is heard reaches
+the model as words, never as a /command.
+
+- Reading aloud uses macOS `say` offline, in the voice named by `diveSayVoice` (`say -v '?'` lists them;
+  `Damayanti` reads Indonesian), or the system voice. An Azure voice name there (`id-ID-ArdiNeural`) is spoken
+  by Azure AI Speech with the key from talk mode, and played with `afplay`.
+- Listening records the default microphone with ffmpeg (`brew install ffmpeg`) and turns it into text with
+  `voiceEngine`, as voice notes are; the recording is deleted after. The terminal app needs Microphone access
+  (System Settings → Privacy & Security → Microphone). Listening only happens while the message box waits.
+
 ## Install
 
 Needs Node ≥ 22. For local use, also Ollama and a model that supports tool calling.
@@ -1126,6 +1140,7 @@ plain Node.
 | `src/images.mjs` | images in a conversation: finding the files a message names, loading them, the clipboard, previews and whole pictures for the phone, the Quick Look picture on a file card |
 | `src/desktop.mjs` | seeing and using the Mac's screen: `screen_look` and `screen_act`, the pictures, the controls of the front window, the mouse and keyboard, and the check for actions that send, delete or pay |
 | `src/dive.mjs` | `/dive`: its modes (dry-run, guide, drive), the note the model gets, and the limit the permission check holds |
+| `src/dive-voice.mjs` | `/dive voice`: replies read aloud (`say` or Azure), the Mac's microphone recorded until you pause, "stop" heard |
 | `src/speech.mjs` | cloud voices for talk mode: a piece of a reply spoken by Azure AI Speech with the key kept on the Mac |
 | `src/transfer.mjs` | whole files between the phone and the Mac: encrypted pieces through the relay, the inbox, the files an answer offers for download and what their cards show (a video's length, when it changed) |
 | `src/mascot.mjs` | the robot and the wordmark in the header, and the robot and person by each message, drawn as pixels, with their animation |

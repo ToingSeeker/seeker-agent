@@ -653,6 +653,20 @@ aksi kecuali menunjuk, apa pun mode persetujuannya. Di drive satu pesan boleh me
 yang sama lagi. Dive juga jalan dengan engine Claude Code: tool layar dipinjamkan lewat server tool SEEKER
 sendiri dan melewati pemeriksaan yang sama. `/dive` tidak tersedia dari HP.
 
+**Dive dengan suara.** `/dive voice on` membuat dive bisa dijalankan tanpa tangan di Mac: tiap balasan dibacakan,
+lalu SEEKER mendengarkan lewat mikrofon Mac, dan begitu kamu jeda, ucapanmu dikirim sebagai pesan berikutnya.
+`speak` cuma membacakan, `listen` cuma mendengarkan, `off` mematikan keduanya; `diveVoice` di `/config` memberi
+setiap dive salah satunya. Mengetik apa pun di kotak pesan langsung menghentikan suara dan pendengaran; setelah
+"Nothing heard", Enter di baris kosong mendengarkan lagi. Mengucapkan "stop" saja (atau "berhenti", "selesai")
+mengakhiri dive. Yang terdengar sampai ke model sebagai kata-kata, tidak pernah sebagai /perintah.
+
+- Membacakan memakai `say` macOS secara offline, dengan suara yang dinamai `diveSayVoice` (`say -v '?'`
+  menampilkan daftarnya; `Damayanti` membaca bahasa Indonesia), atau suara sistem. Nama suara Azure di sana
+  (`id-ID-ArdiNeural`) diucapkan oleh Azure AI Speech dengan kunci dari talk mode, lalu diputar dengan `afplay`.
+- Mendengarkan merekam mikrofon bawaan dengan ffmpeg (`brew install ffmpeg`) dan mengubahnya jadi teks dengan
+  `voiceEngine`, sama seperti voice note; rekamannya dihapus setelahnya. Aplikasi terminal perlu akses
+  Mikrofon (System Settings → Privacy & Security → Microphone). SEEKER cuma mendengarkan saat kotak pesan menunggu.
+
 ## Pasang
 
 Butuh Node ≥ 22 dan Ollama dengan model yang mendukung tool calling.
@@ -1125,6 +1139,7 @@ rantainya.
 | `src/theme.mjs` | satu palet untuk terminal dan aplikasi HP (amber merek, biru tool bekerja, ungu berpikir, hijau selesai, merah gagal); ditulis sebagai warna 24-bit, 256 atau 16 sesuai terminal, tanpa warna jika `NO_COLOR` diisi |
 | `src/desktop.mjs` | melihat dan memakai layar Mac: `screen_look` dan `screen_act`, gambar layar, kontrol jendela depan, mouse dan keyboard, dan pemeriksaan aksi yang mengirim, menghapus atau membayar |
 | `src/dive.mjs` | `/dive`: modenya (dry-run, guide, drive), catatan untuk model, dan batas yang dijaga pemeriksaan izin |
+| `src/dive-voice.mjs` | `/dive voice`: balasan dibacakan (`say` atau Azure), mikrofon Mac direkam sampai kamu jeda, "stop" dikenali |
 | `src/images.mjs` | gambar dalam percakapan: mencari file yang disebut di pesan, memuatnya, clipboard, pratinjau dan gambar utuh untuk HP, gambar Quick Look di kartu file |
 | `src/transfer.mjs` | file utuh antara HP dan Mac: potongan terenkripsi lewat relay, folder kiriman, dan file yang ditawarkan jawaban untuk didownload beserta isi kartunya (durasi video, waktu terakhir diubah) |
 | `src/mascot.mjs` | robot dan tulisan SEEKER di header, serta robot dan orang di tiap pesan, digambar sebagai piksel, beserta animasinya |
