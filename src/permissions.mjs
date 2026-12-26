@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { actionsIn, diveRefusal } from './dive.mjs';
+import { telemetry } from './dive/telemetry.mjs';
 import { secretInCommand, secretKind } from './secrets.mjs';
 import { MOCKUPS } from './transfer.mjs';
 
@@ -391,7 +392,10 @@ export class Permissions {
 
     // Somebody is about to be kept waiting: a hook of theirs may want to tell them (a sound, a notification).
     this.onAsk?.(tool, args, warning);
+    // In a dive the wait for the user is its own stage, so it is never mistaken for SEEKER's or the model's time.
+    const waiting = this.dive ? telemetry()?.start('approval') : null;
     const answer = await this.ask({ tool, args, warning, always: always?.label ?? null });
+    waiting?.();
     if (answer === null) return { ok: false, reason: 'The user interrupted before answering.' };
     if (answer === 'y') return { ok: true };
     if (answer === 'a' && always) {

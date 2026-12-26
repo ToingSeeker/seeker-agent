@@ -4,7 +4,10 @@
 // on a real Mac (override with the flags below). The model's own thinking time is not in these numbers — on a
 // real model it grows with what is sent, which is why the size of each request is reported.
 //
-//   node bench/dive-speed.mjs [--steps 6] [--shot 270] [--sips 180] [--ax 5500] [--model-ms 0]
+//   node bench/dive-speed.mjs [--steps 6] [--shot 270] [--sips 180] [--ax 5500] [--model-ms 0] [--json|--csv]
+//
+// With --json or --csv it prints each setup's stages (P50, P95, count, errors; src/dive/telemetry.mjs) marked as
+// simulated, instead of the table. Real numbers come from bench/dive-real.mjs.
 //
 // Each setup runs one dive message of `steps` screen actions and prints: time per step, SEEKER's own share of it
 // (the time minus the simulated waits), and the request's size in characters and an estimate in tokens.
@@ -13,6 +16,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { flag, printRecords, runRecord } from './report.mjs';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -90,6 +94,7 @@ export async function runBench({ steps = 6, shot = 270, sips = 180, ax = 5500, m
   const { DEFAULTS } = await import('../src/config.mjs');
   const { createProvider } = await import('../src/providers.mjs');
   const { newDive } = await import('../src/dive.mjs');
+  const { startTelemetry, finishTelemetry } = await import('../src/dive/telemetry.mjs');
   const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-bench-')));
   const ui = new Proxy({}, { get: (_, key) => (key === 'answerStream' ? () => ({ push() {}, flush() {} }) : key === 'c' ? new Proxy({}, { get: () => (x) => String(x) }) : key === 'screen' ? undefined : () => {}) });
   const setups = [
@@ -109,12 +114,14 @@ export async function runBench({ steps = 6, shot = 270, sips = 180, ax = 5500, m
       const agent = new Agent({ config, ui, permissions, provider: createProvider('ollama', config), info: { tools: true, thinking: false, vision: true, context: null }, cwd });
       // A conversation that has been going a while, as a dive's later messages are.
       for (let i = 1; i <= 8; i++) agent.messages.push({ role: 'user', content: `earlier request ${i} `.repeat(40) }, { role: 'assistant', content: `earlier answer ${i} `.repeat(80) });
+      startTelemetry({});
       const started = Date.now();
       await agent.runTurn('Dive task: open a few tabs');
       const total = Date.now() - started;
+      const timed = finishTelemetry({ save: false });
       const chars = Math.round(model.requests.reduce((n, r) => n + r.length, 0) / model.requests.length);
       const per = (ms) => Math.round(ms / steps);
-      rows.push({ setup, steps, msPerStep: per(total), ownMsPerStep: per(total - clock.waited() - settle * steps - modelMs * model.requests.length), settleMsPerStep: settle, chars, tokens: Math.round(chars / 3.5) });
+      rows.push({ record: runRecord({ name: setup, summary: timed, conditions: { simulated: true, provider: 'fake', model: 'bench-model', state: 'warm', network: 'loopback', shotMs: shot, sipsMs: sips, axMs: ax, modelMs } }), setup, steps, msPerStep: per(total), ownMsPerStep: per(total - clock.waited() - settle * steps - modelMs * model.requests.length), settleMsPerStep: settle, chars, tokens: Math.round(chars / 3.5) });
     } finally {
       model.close();
       setDesktop(null);
@@ -125,11 +132,11 @@ export async function runBench({ steps = 6, shot = 270, sips = 180, ax = 5500, m
 
 const main = process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
 if (main) {
-  const flag = (name, fallback) => {
-    const i = process.argv.indexOf(`--${name}`);
-    return i > 0 ? Number(process.argv[i + 1]) : fallback;
-  };
   const opts = { steps: flag('steps', 6), shot: flag('shot', 270), sips: flag('sips', 180), ax: flag('ax', 5500), modelMs: flag('model-ms', 0) };
+  if (process.argv.includes('--json') || process.argv.includes('--csv')) {
+    printRecords((await runBench(opts)).map((r) => r.record));
+    process.exit(0);
+  }
   console.log(`Dive speed, offline: ${opts.steps} steps; screenshot ${opts.shot} ms, shrink ${opts.sips} ms, controls ${opts.ax} ms, model ${opts.modelMs} ms (simulated)\n`);
   const rows = await runBench(opts);
   const pad = (s, n) => String(s).padEnd(n);

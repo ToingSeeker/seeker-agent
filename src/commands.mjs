@@ -331,7 +331,7 @@ export async function runCommand(input, ctx) {
       agent.board.clear();
       agent.swarm = null;
       agent.orch = null;
-      permissions.dive = null;
+      if (permissions.dive) (await import('./dive.mjs')).endDive(permissions, config);
       agent.usedTokens = 0;
       session.startNew();
       ui.notice('  Started a new conversation.');
@@ -639,7 +639,7 @@ export async function runCommand(input, ctx) {
     }
 
     case 'dive': {
-      const { DIVE_HELP, describeDive, describeVoice, divePrompt, newDive, parseDive, parseVoice, voiceOf } = await import('./dive.mjs');
+      const { DIVE_HELP, beginDive, describeDive, describeVoice, divePrompt, endDive, newDive, parseDive, parseVoice, voiceOf } = await import('./dive.mjs');
       const { desktopEnabled } = await import('./desktop.mjs');
       const word = (rest[0] ?? '').toLowerCase();
       if (word === 'voice' && rest.length <= 2) {
@@ -652,16 +652,24 @@ export async function runCommand(input, ctx) {
       }
       if (['off', 'stop', 'end'].includes(word) && rest.length === 1) {
         if (!permissions.dive) return ui.notice('  No dive is on.');
-        permissions.dive = null;
+        const record = endDive(permissions, config);
         ui.screen?.render();
-        return ui.notice(`  Dive off.${config.desktop ? '' : ' The screen tools are put away.'}`);
+        return ui.notice(`  Dive off.${config.desktop ? '' : ' The screen tools are put away.'}${record?.spans && Object.keys(record.spans).length ? `\n  Timings (P50): ${(await import('./dive/telemetry.mjs')).describeTimings(record)}` : ''}`);
+      }
+      if (['status', 'timings', 'stats'].includes(word) && rest.length === 1) {
+        if (!permissions.dive) return ui.notice('  No dive is on.');
+        const { describeTimings, telemetry } = await import('./dive/telemetry.mjs');
+        const t = telemetry();
+        return ui.notice(`  Dive on (${describeDive(permissions.dive)}).\n  Timings: ${t ? describeTimings(t.summary()) : 'not measured'}`);
       }
       const { mode, task } = parseDive(arg, config.diveMode);
       if (!task) return ui.notice(permissions.dive ? `  Dive on (${describeDive(permissions.dive)}).\n${DIVE_HELP}` : DIVE_HELP);
       if (!desktopEnabled({ desktop: true })) return ui.warn('  /dive works on macOS only.');
       if (!agent.caps.vision && !agent.provider.ownTools) return ui.warn(`  ${agent.model} cannot see images, so it cannot look at the screen. Switch to a vision model with /model.`);
       if (permissions.planning) return ui.warn('  Plan mode is on: /plan off first, or use /dive dry-run, which only writes the steps.');
+      if (permissions.dive) endDive(permissions, config);
       permissions.dive = newDive(mode, config.diveMaxSteps ?? 30, voiceOf(config.diveVoice));
+      beginDive(permissions.dive, { config, agent });
       ui.screen?.render();
       const { parseHotkey } = await import('./dive-overlay.mjs');
       const hotkey = config.diveHotkey === 'off' ? null : parseHotkey(config.diveHotkey ?? 'ctrl+option+d');

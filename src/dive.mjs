@@ -7,6 +7,10 @@
 // (src/permissions.mjs, diveRefusal below), not only asked of the model. Its voice (replies read aloud,
 // the microphone listened to) is in src/dive-voice.mjs.
 
+import path from 'node:path';
+import { HOME_DIR } from './config.mjs';
+import { finishTelemetry, startTelemetry, telemetry } from './dive/telemetry.mjs';
+
 export const DIVE_MODES = ['dry-run', 'guide', 'drive'];
 const MODE_WORDS = { 'dry-run': 'dry-run', dryrun: 'dry-run', dry: 'dry-run', plan: 'dry-run', guide: 'guide', drive: 'drive', do: 'drive' };
 
@@ -16,6 +20,7 @@ export const DIVE_HELP = [
   '  /dive guide <task>      walk you through it, pointing with the mouse; you click',
   '  /dive drive <task>      do it with the mouse and keyboard, each action asked about',
   '  /dive voice on|speak|listen|off   read replies aloud and/or listen on the mic; say "stop" to end',
+  '  /dive status            how long each stage of the dive\'s steps takes (capture, controls, model…)',
   '  /dive off               end the dive     ·   Esc stops the current step (diveHotkey, ctrl+option+d, from any app)',
 ].join('\n');
 
@@ -125,3 +130,25 @@ export const actionsIn = (args = {}) => (Array.isArray(args?.steps) && args.step
 /** One line on the dive for /dive, /status and the notices. */
 export const describeDive = (dive) =>
   `${dive.mode}${dive.mode === 'drive' ? `, at most ${dive.maxSteps} actions per message` : ''}${dive.voice?.speak || dive.voice?.listen ? `; voice: ${describeVoice(dive.voice)}` : ''}`;
+
+/** Where each dive's record of timings goes (text only, see src/dive/telemetry.mjs), under SEEKER's home. */
+export const metricsFile = (home) => path.join(home, 'dive', 'metrics.jsonl');
+
+/** A dive begins: its timings start (src/dive/telemetry.mjs). */
+export function beginDive(dive, { config = {}, agent = null } = {}) {
+  startTelemetry({ sessionId: `dive-${Date.now().toString(36)}`, mode: dive.mode, engine: config.diveEngine ?? 'legacy', provider: agent?.provider?.id ?? null, model: String(config.diveModel || agent?.model || '') || null, lean: config.diveLean !== false });
+  return dive;
+}
+
+/**
+ * A dive ends (/dive off, /clear, a new /dive): the dive is cleared and its record saved, unless diveMetrics is
+ * off. The record says how its last message ended — a stopped one is 'stopped', never 'completed'. Returns it.
+ */
+export function endDive(permissions, config = {}, { home = HOME_DIR } = {}) {
+  const dive = permissions.dive;
+  permissions.dive = null;
+  if (!dive) return null;
+  const t = telemetry();
+  const outcome = t?.lastTurn === 'cancelled' ? 'stopped' : t?.lastTurn === 'error' ? 'error' : 'completed';
+  return finishTelemetry({ outcome, save: config.diveMetrics !== false, file: metricsFile(home), extra: { actions: dive.actions } });
+}
