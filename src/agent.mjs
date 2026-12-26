@@ -3,6 +3,7 @@
 import { MAX_HELPERS, TOOLS, ToolError, clip, toolSpecs, validateArgs } from './tools.mjs';
 import { DESKTOP_TOOLS, desktopEnabled } from './desktop.mjs';
 import { diveNote, diveSystem, recentTurns } from './dive.mjs';
+import { telemetry } from './dive/telemetry.mjs';
 import path from 'node:path';
 import { describeExternal } from './external-tools.mjs';
 import { SubdirectoryHints } from './context-files.mjs';
@@ -563,7 +564,7 @@ export class Agent {
   async #streamOnce(signal) {
     for (let attempt = 0; ; ) {
       try {
-        return await this.#streamAttempt(signal);
+        return await this.#timedAttempt(signal);
       } catch (err) {
         // Text already on screen cannot be taken back, so that reply is not silently started over.
         if (signal.aborted || err.partial) throw err;
@@ -628,6 +629,13 @@ export class Agent {
     this.setModel(model, info, provider);
     this.usedTokens = 0;
     this.ui.notice(`  ✓ Primary model restored: ${model} via ${provider.label}; fallback ${backup} is no longer active.`);
+  }
+
+  /** One model reply, timed as the dive's 'model' stage while a dive is on (src/dive/telemetry.mjs). */
+  async #timedAttempt(signal) {
+    const t = this.permissions?.dive && !this.review && !this.parent ? telemetry() : null;
+    if (!t) return this.#streamAttempt(signal);
+    return t.span('model', () => this.#streamAttempt(signal));
   }
 
   async #streamAttempt(signal) {
@@ -1410,6 +1418,9 @@ export class Agent {
     this.#endDiveModel();
     await this.#startDiveModel();
     ui.turnStart({ model: this.model });
+    const diving = this.permissions?.dive && !this.review && !this.parent ? telemetry() : null;
+    diving?.markTurn();
+    let failed = false;
     // An approved orchestration is carried out by code first; the lead then reports on it, and may only look.
     if (this.orch?.state === 'approved' && !this.parent && !this.review) {
       message.content += `\n\n${await this.#orchestrate(signal)}`;
@@ -1463,10 +1474,16 @@ export class Agent {
         if (err.partial) this.messages.push({ role: 'assistant', content: `${err.partial}\n[interrupted by the user]` });
         ui.warn('  ⏹ cancelled');
       } else {
+        failed = true;
         ui.error(`  Error: ${err.message}`);
         if (!this.parent) this.#observe('on_error', { message: String(err.message ?? err).slice(0, 2000) });
       }
     } finally {
+      // How the dive's message ended, for its record: a cancelled one is never counted as completed (V1-07).
+      if (diving) {
+        diving.lastTurn = signal.aborted ? 'cancelled' : failed ? 'error' : 'completed';
+        diving.count(`turns_${diving.lastTurn}`);
+      }
       if (lookOnly && this.permissions) this.permissions.lookOnly = null;
       this.#endDiveModel();
       this.controller = null;

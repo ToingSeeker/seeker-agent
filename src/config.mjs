@@ -116,6 +116,8 @@ export const DEFAULTS = {
   // terminal back ('off' for none), and a strip at the top of the screen saying what the dive is doing.
   diveHotkey: DEFAULT_HOTKEY,
   diveOverlay: true,
+  // Each dive's timings saved as one line of text in ~/.seeker/dive/metrics.jsonl (no task, screenshots or audio).
+  diveMetrics: true,
 };
 
 /**
@@ -172,6 +174,7 @@ export const SETTINGS = {
   diveVoice: { parse: (v) => (['off', 'speak', 'listen', 'on'].includes(v.toLowerCase()) ? v.toLowerCase() : undefined), help: "every dive's voice: speak (read replies aloud), listen (on the Mac's mic), on (both) or off", terminalOnly: true },
   diveSayVoice: { parse: (v) => (['', 'default', 'none', '-'].includes(v.trim().toLowerCase()) ? '' : /^[\w .()'-]{1,80}$/.test(v.trim()) ? v.trim() : undefined), help: 'voice that reads dive replies: a macOS voice (say -v ?), an Azure voice (id-ID-ArdiNeural), or "default"', terminalOnly: true },
   diveHotkey: { parse: parseHotkeySetting, help: 'pressed in any app during a dive: stops the step and brings SEEKER back, e.g. ctrl+option+d, cmd+shift+f12 or f19 ("off" for none)', terminalOnly: true },
+  diveMetrics: { parse: bool, help: "save each dive's stage timings (text only: no task, screenshots or audio) to ~/.seeker/dive/metrics.jsonl", terminalOnly: true },
   diveOverlay: { parse: bool, help: 'during a dive, show what it is doing in a strip at the top of the screen (left out of its screenshots)', terminalOnly: true },
   apiKeys: { parse: () => undefined, help: 'API keys of the cloud providers: Enter to choose one and paste its key', opens: true, terminalOnly: true },
   telegramToken: {

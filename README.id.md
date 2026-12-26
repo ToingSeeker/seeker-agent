@@ -698,6 +698,23 @@ atau `off`; `diveOverlay` mematikan stripnya. Aplikasi di depan juga menerima ho
 tidak dipakai aplikasi tersebut. Keduanya jalan di satu helper `osascript` kecil yang hidup dan mati bersama dive; ia
 cuma melaporkan hotkey, tidak pernah tombol lain, dan memakai izin Accessibility yang memang sudah dipakai dive.
 
+**Waktu per tahap.** Setiap dive diukur per tahap dengan jam monotonik: screenshot, pengecilan gambar, pembacaan
+kontrol jendela, pemeriksaan sebelum aksi, pengiriman aksi, jeda sesudahnya, look yang memverifikasi, model, izinmu,
+dan waktu sampai aksi pertama. `/dive status` menampilkan P50/P95 sejauh ini; `/dive off` mencetaknya. Catatan tiap
+dive disimpan sebagai satu baris teks di `~/.seeker/dive/metrics.jsonl` (nama tahap, hitungan, milidetik, nama
+provider dan model, ukuran layar, mesin — tidak pernah tugasnya, yang diketik, screenshot, atau audio); `diveMetrics
+off` mematikannya. Dive yang dihentikan dicatat sebagai dihentikan, tidak pernah sebagai selesai. `node
+bench/dive-real.mjs` mengukur tahap-tahap itu di Mac-mu sungguhan (hanya melihat, tidak pernah mengklik); `node
+bench/dive-speed.mjs --json|--csv` memberi tahap benchmark offline dengan P50/P95, ditandai simulasi. Di M1 Max
+dengan terminal di depan, satu look legacy terukur: screenshot 362 ms, pengecilan 118 ms, pembacaan kontrol lewat
+`osascript` 4,4 detik (P50 dari 10).
+
+**Lebih aman saat aplikasi lambat.** Pembacaan kontrol dibatasi (3 detik): aplikasi yang tidak menjawab tetap memberi
+gambar, look-nya bilang kontrolnya tidak terbaca, dan klik yang dibidik dari gambar saja ditanyakan walau di mode
+auto, karena tidak ada yang bisa memastikan apa yang terkena. Setelah aksi yang tidak dilihat hasilnya (perintah
+suara), id dan posisi kontrol yang lama ditolak sampai look berikutnya. Batch yang dihentikan dengan Esc atau hotkey
+menyebut langkah mana yang sudah jalan dan tidak pernah dilaporkan selesai.
+
 ## Pasang
 
 Butuh Node ≥ 22 dan Ollama dengan model yang mendukung tool calling.
@@ -1172,6 +1189,7 @@ rantainya.
 | `src/dive.mjs` | `/dive`: modenya (dry-run, guide, drive), catatan untuk model, dan batas yang dijaga pemeriksaan izin |
 | `src/dive-voice.mjs` | `/dive voice`: balasan dibacakan (`say` atau Azure), mikrofon Mac direkam sampai kamu jeda, "stop" dikenali |
 | `src/dive-overlay.mjs` | Hotkey dive (terdengar di aplikasi mana pun: menghentikan langkah, membawa SEEKER kembali) dan strip di atas layar |
+| `src/dive/telemetry.mjs` | Waktu per tahap dive (monotonik), P50/P95, dan catatan teks per dive |
 | `src/images.mjs` | gambar dalam percakapan: mencari file yang disebut di pesan, memuatnya, clipboard, pratinjau dan gambar utuh untuk HP, gambar Quick Look di kartu file |
 | `src/transfer.mjs` | file utuh antara HP dan Mac: potongan terenkripsi lewat relay, folder kiriman, dan file yang ditawarkan jawaban untuk didownload beserta isi kartunya (durasi video, waktu terakhir diubah) |
 | `src/mascot.mjs` | robot dan tulisan SEEKER di header, serta robot dan orang di tiap pesan, digambar sebagai piksel, beserta animasinya |

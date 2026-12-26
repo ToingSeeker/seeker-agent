@@ -299,6 +299,23 @@ turns the strip off. The app in front also receives the hotkey, so pick one it d
 small `osascript` helper that starts with the dive and ends with it; it reports only the hotkey, never any other
 key, and needs the Accessibility permission the dive already uses.
 
+**Timings.** Every dive is measured stage by stage with a monotonic clock — screenshot, shrinking it, reading the
+window's controls, the checks before an action, sending it, the pause after it, the look that verifies it, the
+model, your approval, and the time to the first action. `/dive status` shows the P50/P95 so far; `/dive off`
+prints them. Each dive's record is saved as one line of text in `~/.seeker/dive/metrics.jsonl` (stage names,
+counts, milliseconds, provider and model names, screen size, machine — never the task, what was typed, a screenshot
+or audio); `diveMetrics off` stops that. A dive that was stopped is recorded as stopped, never as completed.
+`node bench/dive-real.mjs` measures the stages on your Mac for real (it only looks, never clicks);
+`node bench/dive-speed.mjs --json|--csv` gives the offline benchmark's stages with P50/P95, marked simulated.
+On an M1 Max with the terminal in front, one legacy look measured: screenshot 362 ms, shrink 118 ms, reading the
+controls through `osascript` 4.4 s (P50 of 10).
+
+**Safer when an app is slow.** Reading the controls is bounded (3 s): an app that does not answer still gives a
+picture, the look says the controls are missing, and a click aimed from the picture alone is asked about even
+in auto mode, since nothing can tell what it hits. After an action that was not looked at (a voice command), the
+old control ids and positions are refused until the next look. A batch stopped with Esc or the hotkey says which
+steps were done and is never reported as done.
+
 ## Install
 
 Needs Node ≥ 22. For local use, also Ollama and a model that supports tool calling.
@@ -1172,6 +1189,7 @@ plain Node.
 | `src/dive.mjs` | `/dive`: its modes (dry-run, guide, drive), the note the model gets, and the limit the permission check holds |
 | `src/dive-voice.mjs` | `/dive voice`: replies read aloud (`say` or Azure), the Mac's microphone recorded until you pause, "stop" heard |
 | `src/dive-overlay.mjs` | A dive's hotkey (heard in any app: stops the step, brings SEEKER back) and the strip at the top of the screen |
+| `src/dive/telemetry.mjs` | A dive's stage timings (monotonic), P50/P95, and the text-only record saved per dive |
 | `src/speech.mjs` | cloud voices for talk mode: a piece of a reply spoken by Azure AI Speech with the key kept on the Mac |
 | `src/transfer.mjs` | whole files between the phone and the Mac: encrypted pieces through the relay, the inbox, the files an answer offers for download and what their cards show (a video's length, when it changed) |
 | `src/mascot.mjs` | the robot and the wordmark in the header, and the robot and person by each message, drawn as pixels, with their animation |

@@ -15,3 +15,16 @@ test('bench: the dive benchmark runs offline and a lean request is much smaller'
   const [full, lean] = rows;
   assert.ok(lean.chars * 2 < full.chars, `lean ${lean.chars} vs full ${full.chars} characters per request`);
 });
+
+test('bench: each setup reports its stages with P50/P95 and the conditions, as CSV too, marked simulated', async () => {
+  if (process.platform !== 'darwin') return;
+  const { toCsv } = await import('../bench/report.mjs');
+  const rows = await runBench({ steps: 2, shot: 5, sips: 5, ax: 10, settle: 5 });
+  const record = rows[0].record;
+  for (const stage of ['capture', 'resize', 'ax', 'model', 'dispatch', 'firstAction']) assert.ok(record.spans[stage]?.p95 !== undefined, `${stage} has a P95`);
+  assert.equal(record.conditions.simulated, true);
+  assert.ok(record.env.cpu && record.env.memoryGb > 0);
+  const csv = toCsv(rows.map((r) => r.record)).trim().split('\n');
+  assert.match(csv[0], /^run,stage,count,p50_ms,p95_ms,max_ms,errors,simulated,provider,model,screen,cpu,state,network$/);
+  assert.ok(csv.some((line) => line.startsWith('lean (diveLean),model,')));
+});
