@@ -474,3 +474,41 @@ test('desktop: no settling pause after moving the mouse or waiting, the usual on
   assert.ok((await timed({ steps: [{ action: 'press', keys: 'cmd+t' }, { action: 'wait', seconds: 0.1 }] })) < 250 + 150 + 100, 'a batch ending in a wait has no pause on top');
   assert.ok((await timed({ action: 'press', keys: 'cmd+t' })) >= 300, 'a key press still waits for the screen');
 });
+
+test('desktop: an instant voice command acts without the model or a new look, and the model hears of it', async () => {
+  if (process.platform !== 'darwin') return; // the screen tools are macOS only
+  const { newDive } = await import('../src/dive.mjs');
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-desktop-')));
+  const { desktop, state } = fakeMac({ elements: [SEND] });
+  setDesktop(desktop);
+  const server = await fakeOllama([[{ message: { content: 'ok' }, done: true, prompt_eval_count: 10, eval_count: 5 }]]);
+  try {
+    const ui = new Proxy({}, { get: (_, key) => (key === 'answerStream' ? () => ({ push() {}, flush() {} }) : key === 'c' ? new Proxy({}, { get: () => (x) => String(x) }) : key === 'screen' ? undefined : () => {}) });
+    const config = { ...DEFAULTS, host: server.host, model: 'vision-model', review: false, checkpoints: false, bundledSkills: false, desktop: false, diveLean: false };
+    const permissions = new Permissions({ mode: 'auto', cwd, ask: null });
+    permissions.dive = newDive('drive', 5);
+    const agent = new Agent({ config, ui, permissions, provider: createProvider('ollama', config), info: { tools: true, thinking: false, vision: true, context: null }, cwd });
+    await desktop.look();
+    const shots = state.execs.filter(([f]) => f.endsWith('screencapture')).length;
+    assert.equal(await agent.runInstant({ action: 'scroll', dy: 5 }), true);
+    assert.equal(state.acts.at(-1).kind, 'scroll');
+    assert.equal(state.execs.filter(([f]) => f.endsWith('screencapture')).length, shots, 'no look after an instant command');
+    assert.deepEqual(desktop.last.elements, [], 'the old control ids cannot be aimed at any more');
+    assert.equal(server.requests.length, 0, 'the model was not asked');
+    // The next message tells the model.
+    await agent.runTurn('what now?');
+    assert.match(server.requests[0].messages.at(-1).content, /said a short command by voice and SEEKER did it at once, without you: scrolled 5 lines down\. The screen has changed/);
+
+    // Refused (guide mode: the user clicks): not done, so the words go to the model.
+    permissions.dive = newDive('guide', 5);
+    const before = state.acts.length;
+    assert.equal(await agent.runInstant({ action: 'press', keys: 'cmd+t' }), false);
+    assert.equal(state.acts.length, before);
+    assert.equal(agent.pendingNotes.length, 0);
+    permissions.dive = null;
+    assert.equal(await agent.runInstant({ action: 'press', keys: 'cmd+t' }), false, 'only in a dive');
+  } finally {
+    server.close();
+    setDesktop(null);
+  }
+});

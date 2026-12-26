@@ -672,7 +672,11 @@ selesai SEEKER mendengarkan lewat mikrofon Mac, dan begitu kamu jeda, ucapanmu d
 `speak` cuma membacakan, `listen` cuma mendengarkan, `off` mematikan keduanya; `diveVoice` di `/config` memberi
 setiap dive salah satunya. Mengetik apa pun di kotak pesan langsung menghentikan suara dan pendengaran; setelah
 "Nothing heard", Enter di baris kosong mendengarkan lagi. Mengucapkan "stop" saja (atau "berhenti", "selesai")
-mengakhiri dive. Yang terdengar sampai ke model sebagai kata-kata, tidak pernah sebagai /perintah.
+mengakhiri dive. Yang terdengar sampai ke model sebagai kata-kata, tidak pernah sebagai /perintah. Di drive,
+perintah pendek yang diucapkan sendirian langsung dikerjakan tanpa model: "gulir ke bawah" / "scroll down",
+"ke atas", "tab baru" / "new tab", "kembali" / "go back", "maju", "undo", "buka Safari" / "buka google.com".
+Perintah itu tetap ditanyakan seperti aksi layar lain, dan model diberi tahu bersama pesanmu berikutnya; yang
+ditolak atau gagal diteruskan ke model sebagai kata-kata.
 
 - Membacakan memakai `say` macOS secara offline, dengan suara yang dinamai `diveSayVoice` (`say -v '?'`
   menampilkan daftarnya; `Damayanti` membaca bahasa Indonesia), atau suara sistem. Nama suara Azure di sana

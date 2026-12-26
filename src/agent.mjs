@@ -140,6 +140,7 @@ export class Agent {
     // Helpers running side by side (see #delegateMany).
     this.helpers = new Set();
     this.steers = []; // instructions sent while a turn runs, waiting for its next step
+    this.pendingNotes = []; // things done between messages (a dive's instant voice command), told with the next one
     // The conversation's file on disk, set by the interface; session_search leaves it out of its results.
     this.session = null;
     // Per-message scratch space for tools (a checkpoint taken, memory attempts that failed).
@@ -1095,6 +1096,7 @@ export class Agent {
       // Or in a container or on another machine (src/backend.mjs); a malformed setting stops the command with its reason.
       backend: this.#backend(),
       vision: this.caps.vision,
+      instant: call.instant === true,
       askUser: this.withheld.has('ask_user') ? null : this.hooks.askUser,
       delegate: this.withheld.has('task') ? null : (prompt, label, agent, opts) => this.#delegate(prompt, label, agent, opts),
       delegateMany: this.withheld.has('task') ? null : (tasks) => this.#delegateMany(tasks),
@@ -1394,6 +1396,7 @@ export class Agent {
       const dragged = draggedFilesIn(userText, this.cwd);
       if (dragged.length) message.content += `\n\n[The file${dragged.length > 1 ? 's' : ''} named above, as plain path${dragged.length > 1 ? 's' : ''} to open: ${dragged.join(' · ')}]`;
     }
+    if (this.pendingNotes.length && !this.review && !this.parent) message.content += `\n\n${this.pendingNotes.splice(0).join('\n')}`;
     if (!this.review) this.dropPastImages();
     if (this.newSkills.length && !this.provider.ownTools) {
       const fresh = this.skills.filter((s) => this.newSkills.includes(s.name));
@@ -1491,6 +1494,25 @@ export class Agent {
     }
     message.images = [...(message.images ?? []), ...result.images];
     message.content += `\n\n[The screen as this message was sent (screen_look, taken by SEEKER; the picture is attached). Act on it: no need to look again before your first action.\n${result.content}]`;
+  }
+
+  /**
+   * A dive's instant voice command (src/dive-voice.mjs instantAction): one screen_act done at once, without the
+   * model, through the same permission check and hooks as the model's own. Done, the model is told with the next
+   * message. @returns {Promise<boolean>} whether it was done; when not, the words go to the model as usual.
+   */
+  async runInstant(args) {
+    if (!this.permissions?.dive || !this.tools().some((t) => t.name === 'screen_act')) return false;
+    const controller = new AbortController();
+    this.controller = controller;
+    try {
+      const result = await this.#runTool({ id: 'dive-instant', instant: true, function: { name: 'screen_act', arguments: args } }, controller.signal);
+      if (typeof result !== 'string' || !result.startsWith('Done: ')) return false;
+      this.pendingNotes.push(`[Between messages the user said a short command by voice and SEEKER did it at once, without you: ${result.slice(6).replace(/\.$/, '')}. The screen has changed since your last look.]`);
+      return true;
+    } finally {
+      if (this.controller === controller) this.controller = null;
+    }
   }
 
   /** Attaches what the `@file:` / `@diff` / `@url:` words in a message point to. */

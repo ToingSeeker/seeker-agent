@@ -55,6 +55,36 @@ const STOP = /^(?:(?:ok(?:e|ay)?|oke|sudah|udah)\s+)?(?:stop|berhenti|selesai|cu
 /** Whether `text`, as heard, is the user saying to end the dive. */
 export const isStopCommand = (text) => STOP.test(String(text ?? '').toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim());
 
+// Short commands said by themselves in a drive dive that need no model: each is one screen_act, done at once
+// (instantAction). English and Indonesian. Anything longer or different goes to the model as usual.
+const INSTANT = [
+  [/^(?:scroll|gulir|geser)(?: ke)? (?:down|bawah)$|^(?:ke bawah|turun)$/, { action: 'scroll', dy: 5 }],
+  [/^(?:scroll|gulir|geser)(?: ke)? (?:up|atas)$|^(?:ke atas|naik)$/, { action: 'scroll', dy: -5 }],
+  [/^(?:(?:open )?(?:a )?new tab|(?:buka )?tab baru)$/, { action: 'press', keys: 'cmd+t' }],
+  [/^(?:go back|back|kembali|balik|mundur)$/, { action: 'press', keys: 'cmd+[' }],
+  [/^(?:go forward|forward|maju)$/, { action: 'press', keys: 'cmd+]' }],
+  [/^(?:undo|batalkan|urungkan)$/, { action: 'press', keys: 'cmd+z' }],
+];
+const POLITE = /^(?:(?:tolong|coba|please|ok(?:e|ay)?)\s+)?(.*?)(?:\s+(?:dong|ya|aja|saja|please))?$/;
+const OPEN = /^(?:open|buka|launch|jalankan) (.+)$/;
+const DOMAIN = /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?$/;
+
+/**
+ * The screen_act a short voice command stands for, or null: "scroll down", "tab baru", "kembali", "undo",
+ * "open Safari", "buka google.com". It is done without the model (agent.runInstant), so it takes a
+ * fraction of a second; it still goes through the permission check like any screen action.
+ */
+export function instantAction(text) {
+  const said = String(text ?? '').toLowerCase().replace(/[^\p{L}\p{N}' ./-]+/gu, ' ').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
+  const words = POLITE.exec(said)?.[1] ?? said;
+  for (const [pattern, args] of INSTANT) if (pattern.test(words)) return { ...args };
+  const open = OPEN.exec(words)?.[1];
+  if (!open) return null;
+  if (DOMAIN.test(open)) return { action: 'open', url: `https://${open}` };
+  // An app by its name: one or two words, as `open -a` takes it (any letter case).
+  return /^[\p{L}\p{N}]+(?: [\p{L}\p{N}]+)?$/u.test(open) ? { action: 'open', app: open } : null;
+}
+
 /** What one line of ffmpeg's silencedetect output says: { kind: 'start'|'end', at: seconds } or null. */
 export function silenceEvent(line) {
   const m = /silence_(start|end):\s*(-?[\d.]+)/.exec(line);

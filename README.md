@@ -274,7 +274,10 @@ listens on the Mac's microphone, and once you pause what you said is sent as the
 reads aloud, `listen` only listens, `off` stops both; `diveVoice` in `/config` gives every dive one of these.
 Typing anything in the message box stops the voice and the listening at once; after "Nothing heard", Enter on
 an empty line listens again. Saying just "stop" (or "berhenti", "selesai") ends the dive. What is heard reaches
-the model as words, never as a /command.
+the model as words, never as a /command. In drive, a short command said by itself is done at once without the
+model: "scroll down" / "gulir ke bawah", "scroll up", "new tab" / "tab baru", "go back" / "kembali", "go
+forward", "undo", "open Safari" / "buka google.com". It is asked about like any screen action, and the model
+hears of it with your next message; one that is refused or fails goes to the model as words.
 
 - Reading aloud uses macOS `say` offline, in the voice named by `diveSayVoice` (`say -v '?'` lists them;
   `Damayanti` reads Indonesian), or the system voice. An Azure voice name there (`id-ID-ArdiNeural`) is spoken
