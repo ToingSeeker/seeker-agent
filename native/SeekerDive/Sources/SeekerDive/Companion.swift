@@ -441,13 +441,30 @@ final class Companion: IPCServerDelegate {
         server.send(.userMode, payload: ["mode": .string(mode.rawValue)])
     }
 
+    /// Fills the Model menu from `seeker dive-models`; at most once a minute unless `force`.
+    private var modelsFetched: Date?
+    func refreshModels(force: Bool = false) {
+        if model.modelsLoading { return }
+        if !force, let at = modelsFetched, Date().timeIntervalSince(at) < 60, !model.modelGroups.isEmpty { return }
+        model.modelsLoading = true
+        Launcher.listModels { result in
+            DispatchQueue.main.async {
+                self.model.modelsLoading = false
+                guard let (current, groups) = result else { return }
+                self.modelsFetched = Date()
+                self.model.modelDefault = current
+                self.model.modelGroups = groups
+            }
+        }
+    }
+
     /// The composer's Return.
     func submit(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         model.composerText = ""
         if !server.hasClient {
-            switch Launcher.start(task: text, mode: model.mode) {
+            switch Launcher.start(task: text, mode: model.mode, model: model.pickedModel) {
             case .started:
                 model.notice = nil
                 model.status = StatusInfo(text: "Starting SEEKER…", tone: "working", state: "preparing")

@@ -250,7 +250,8 @@ test('bridge: a question is asked on the approval card and in the terminal; the 
 test('dive-host: a dive with no terminal takes its task and later instructions from the app, and ends with its session', async () => {
   const { runHost, parseHostArgs } = await import('../src/dive/host.mjs');
   const { DEFAULTS } = await import('../src/config.mjs');
-  assert.deepEqual(parseHostArgs(['--task', 'open TextEdit', '--mode', 'guide']), { task: 'open TextEdit', mode: 'guide' });
+  assert.deepEqual(parseHostArgs(['--task', 'open TextEdit', '--mode', 'guide']), { task: 'open TextEdit', mode: 'guide', model: '' });
+  assert.equal(parseHostArgs(['--model', 'ollama:qwen3:8b']).model, 'ollama:qwen3:8b');
   assert.throws(() => parseHostArgs(['--mode', 'root']), /dry-run, guide or drive/);
   assert.throws(() => parseHostArgs(['--yolo']), /unknown argument/);
   const fake = await fakeCompanion();
@@ -279,4 +280,51 @@ test('dive-host: a dive with no terminal takes its task and later instructions f
   assert.equal(permissionsSeen.dive, null, 'the dive is over');
   assert.ok(fake.types().includes('session.stop'));
   await fake.close();
+});
+
+test('dive-host --model: the app\'s Model pick runs that one dive, and an unknown pick is said in the app', async () => {
+  const { runHost } = await import('../src/dive/host.mjs');
+  const { DEFAULTS } = await import('../src/config.mjs');
+  const fake = await fakeCompanion();
+  let seen = null;
+  const makeAgent = ({ config }) => {
+    seen = config;
+    return { model: config.model, provider: { id: config.provider, label: config.provider }, controller: null, busy: false, steer() {}, runTurn: async () => {} };
+  };
+  const settings = { ...DEFAULTS, provider: 'ollama', model: 'llava', diveModel: 'ollama:small', host: 'http://127.0.0.1:9' };
+  const done = runHost(['--task', 'x', '--model', 'llamacpp:qwen3:8b'], { connect: fake.connect, config: settings, makeAgent });
+  await sleep(150);
+  assert.equal(seen.provider, 'llamacpp');
+  assert.equal(seen.model, 'qwen3:8b', 'only the provider prefix is split off');
+  assert.equal(seen.diveModel, '', 'the pick runs the whole dive');
+  assert.equal(settings.model, 'llava', 'the settings are not changed');
+  fake.emit('session.ended', { reason: 'done' });
+  await done;
+  await fake.close();
+
+  const fake2 = await fakeCompanion();
+  const turns = [];
+  const blindAgent = ({ config }) => ({ model: config.model, provider: { id: 'ollama' }, controller: null, busy: false, steer() {}, runTurn: async (t) => turns.push(t) });
+  const host = runHost(['--task', 'x', '--model', 'nope:thing'], { connect: fake2.connect, config: settings, makeAgent: blindAgent });
+  await sleep(150);
+  const said = fake2.state.sent.filter((m) => m.type === 'ui.status').map((m) => m.payload.text).join('\n');
+  assert.match(said, /"nope:thing" is not a model SEEKER knows/);
+  fake2.emit('session.ended', { reason: 'done' });
+  await host;
+  await fake2.close();
+});
+
+test('dive-models: every provider that answers, each cut off on its own; parseModelRef keeps Ollama\'s colons', async () => {
+  const { listDiveModels, parseModelRef } = await import('../src/dive/models.mjs');
+  const { DEFAULTS } = await import('../src/config.mjs');
+  const config = { ...DEFAULTS, provider: 'ollama', model: 'qwen3:8b' };
+  assert.deepEqual(parseModelRef('ollama:qwen3:8b', config), { provider: 'ollama', model: 'qwen3:8b' });
+  assert.equal(parseModelRef('qwen3:8b', config), null, 'a bare Ollama name is not a provider pick');
+  assert.equal(parseModelRef('ollama:', config), null);
+  const create = (id) => ({
+    listModels: id === 'ollama' ? async () => [{ name: 'qwen3:8b' }, { name: 'qwen3:8b' }, { name: 'llava' }] : id === 'lmstudio' ? () => new Promise(() => {}) : async () => { throw new Error('down'); },
+  });
+  const out = await listDiveModels(config, { timeoutMs: 50, create });
+  assert.equal(out.current, 'ollama:qwen3:8b');
+  assert.deepEqual(out.providers, [{ id: 'ollama', label: 'Ollama', local: true, models: ['qwen3:8b', 'llava'] }]);
 });
