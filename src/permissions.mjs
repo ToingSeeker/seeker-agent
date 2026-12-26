@@ -10,7 +10,7 @@
 // from inside it, and anything plan mode or a look-only helper may not do.
 import fs from 'node:fs';
 import path from 'node:path';
-import { diveRefusal } from './dive.mjs';
+import { actionsIn, diveRefusal } from './dive.mjs';
 import { secretInCommand, secretKind } from './secrets.mjs';
 import { MOCKUPS } from './transfer.mjs';
 
@@ -278,7 +278,7 @@ export class Permissions {
     }
     const verdict = await this.#check(tool, args, opts);
     // Only actions that go ahead count toward the dive's limit.
-    if (verdict.ok && tool.risk === 'control' && this.dive) this.dive.actions++;
+    if (verdict.ok && tool.risk === 'control' && this.dive) this.dive.actions += actionsIn(args ?? {}).length;
     return verdict;
   }
 

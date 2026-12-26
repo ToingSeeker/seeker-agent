@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 process.env.SEEKER_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-desktop-home-'));
-const { DESKTOP_TOOLS, Desktop, PASSWORD_FIELD, PAUSED, UNTRUSTED_NOTE, desktopEnabled, elementAt, parseKeys, sensitiveAction, setDesktop } = await import('../src/desktop.mjs');
+const { DESKTOP_TOOLS, Desktop, MAX_BATCH, PASSWORD_FIELD, PAUSED, UNTRUSTED_NOTE, desktopEnabled, elementAt, parseKeys, sensitiveAction, setDesktop } = await import('../src/desktop.mjs');
 const { Permissions } = await import('../src/permissions.mjs');
 const { Agent } = await import('../src/agent.mjs');
 const { DEFAULTS, SETTINGS } = await import('../src/config.mjs');
@@ -23,7 +23,7 @@ const act = DESKTOP_TOOLS.find((t) => t.name === 'screen_act');
  * and a mouse that stays where the last action put it unless `moveMouse` is called.
  */
 function fakeMac({ app = 'TextEdit', elements = [], focus = { role: 'AXTextArea', subrole: null }, window = { name: 'Untitled', x: 100, y: 100, w: 800, h: 600 } } = {}) {
-  const state = { mouse: { x: 10, y: 10 }, acts: [], execs: [], infos: [] };
+  const state = { mouse: { x: 10, y: 10 }, acts: [], execs: [], infos: [], app };
   const osa = async (script, arg) => {
     if (arg.kind) {
       if (arg.expect && (Math.abs(arg.expect.x - state.mouse.x) > 4 || Math.abs(arg.expect.y - state.mouse.y) > 4)) return JSON.stringify({ moved: true, mouse: state.mouse });
@@ -32,12 +32,13 @@ function fakeMac({ app = 'TextEdit', elements = [], focus = { role: 'AXTextArea'
       return JSON.stringify({ mouse: state.mouse });
     }
     state.infos.push(arg);
-    return JSON.stringify({ screen: { w: 2880, h: 1200 }, mouse: state.mouse, app, ...(arg.focus && { focus }), ...(arg.elements && { window, elements }) });
+    return JSON.stringify({ screen: { w: 2880, h: 1200 }, mouse: state.mouse, app: state.app, ...(arg.focus && { focus }), ...(arg.elements && { window, elements }) });
   };
   const exec = async (file, args) => {
     state.execs.push([file, ...args]);
     if (file.endsWith('screencapture')) fs.writeFileSync(args.at(-1), 'png');
     if (file.endsWith('sips')) fs.writeFileSync(args[args.indexOf('--out') + 1], JPEG);
+    if (file === '/usr/bin/open' && args[0] === '-a') state.app = args[1]; // the app opened comes to the front
     return '';
   };
   const desktop = new Desktop({ osa, exec, settle: 0, platform: 'darwin' });
@@ -202,6 +203,87 @@ test('desktop: looking is asked once a session, acting is asked, and sensitive a
   assert.equal(refused.ok, false);
   assert.match(refused.reason, /plan mode/);
   assert.equal((await new Permissions({ mode: 'full', cwd: os.tmpdir(), ask: null }).check(act, { action: 'click', element: 1 })).ok, true, 'full access asks about nothing');
+  setDesktop(null);
+});
+
+test('desktop: a batch does its steps one after another and looks once, at the end', async () => {
+  const { desktop, state } = fakeMac({ elements: [FIELD] });
+  await desktop.look();
+  const shots = () => state.execs.filter(([file]) => file.endsWith('screencapture')).length;
+  const before = shots();
+  const done = await desktop.act({ steps: [{ action: 'click', element: 1 }, { action: 'press', keys: 'cmd+a' }, { action: 'type', text: 'halo' }, { action: 'press', keys: 'return' }] });
+  assert.deepEqual(state.acts.map((a) => a.kind), ['click', 'press', 'type', 'press']);
+  assert.equal(shots() - before, 1, 'one picture for the whole batch');
+  assert.match(done.output, /^Done: click at .*, pressed cmd\+a, typed 4 characters, pressed return\. The screen now:\nScreen:/);
+  assert.equal(done.note, '4/4 steps');
+  assert.match(act.summary({ steps: [{ action: 'press', keys: 'cmd+t' }, { action: 'type', text: 'x.com' }] }), /^2 steps: press cmd\+t → type "x\.com"$/);
+});
+
+test('desktop: a batch clicks only first, holds at most MAX_BATCH steps, and stops at a step that fails', async () => {
+  const { desktop, state } = fakeMac({ elements: [FIELD] });
+  await desktop.look();
+  await assert.rejects(desktop.act({ steps: [{ action: 'press', keys: 'tab' }, { action: 'click', x: 5, y: 5 }] }), /Step 2: click can only be the first step/);
+  await assert.rejects(desktop.act({ steps: [{ action: 'press', keys: 'tab' }, { action: 'drag', x: 1, y: 1, to_x: 2, to_y: 2 }] }), /Step 2: drag can only be the first/);
+  await assert.rejects(desktop.act({ steps: Array.from({ length: MAX_BATCH + 1 }, () => ({ action: 'wait', seconds: 0.1 })) }), /At most 10 steps/);
+  await assert.rejects(desktop.act({ steps: [{ action: 'wait', steps: [] }] }), /cannot hold steps/);
+  await assert.rejects(desktop.act({ steps: [{ action: 'jump' }] }), /Step 1: unknown action "jump"/);
+  assert.equal(state.acts.length, 0, 'a batch with a bad step does nothing at all');
+
+  // The field turns out to be a password field after the first step: the steps before stay done, the rest is not.
+  const pw = fakeMac({ focus: { role: 'AXTextField', subrole: 'AXSecureTextField' } });
+  await pw.desktop.look();
+  const done = await pw.desktop.act({ steps: [{ action: 'press', keys: 'tab' }, { action: 'type', text: 'hunter2' }, { action: 'press', keys: 'return' }] });
+  assert.deepEqual(pw.state.acts.map((a) => a.kind), ['press']);
+  assert.ok(done.output.includes(`Step 2 not done: ${PASSWORD_FIELD}`));
+  assert.equal(done.note, '1/3 steps (stopped)');
+  // A first step that fails fails the call, as a single action does.
+  await assert.rejects(pw.desktop.act({ steps: [{ action: 'type', text: 'x' }] }), (err) => err.message === PASSWORD_FIELD);
+});
+
+test('desktop: a key that sends in an app a batch brought forward is not pressed unless it was asked about', async () => {
+  // Judged with Terminal in front, a typed line ending in Return looks harmless; Messages is opened by step 1.
+  const { desktop, state } = fakeMac({ app: 'Terminal' });
+  await desktop.look();
+  const batch = { steps: [{ action: 'open', app: 'Messages' }, { action: 'type', text: 'see you\n' }] };
+  assert.equal(await desktop.warning(batch), null);
+  const done = await desktop.act(batch);
+  assert.deepEqual(state.acts.map((a) => a.kind), [], 'nothing was typed into Messages');
+  assert.match(done.output, /Step 2 not done: This types text ending a line in Messages, which may send a message\. It was not asked about/);
+
+  // Judged with Messages already in front, the same step is named before the batch, so asked about, and then done.
+  const asked = fakeMac({ app: 'Messages' });
+  await asked.desktop.look();
+  const steps = { steps: [{ action: 'press', keys: 'cmd+n' }, { action: 'type', text: 'see you\n' }] };
+  assert.match(await asked.desktop.warning(steps), /^Step 2 of 2: This types text ending a line in Messages/);
+  await asked.desktop.act(steps);
+  assert.deepEqual(asked.state.acts.map((a) => a.kind), ['press', 'type']);
+});
+
+test('desktop: a batch is asked about for its sensitive steps in every mode, and counts each step toward a dive', async () => {
+  const { desktop } = fakeMac({ app: 'Mail', elements: [SEND] });
+  setDesktop(desktop);
+  await desktop.look();
+  const asked = [];
+  const auto = new Permissions({ mode: 'auto', cwd: os.tmpdir(), ask: async (q) => (asked.push(q), 'n') });
+  assert.equal((await auto.check(act, { steps: [{ action: 'press', keys: 'cmd+n' }, { action: 'type', text: 'hi' }] })).ok, true);
+  assert.equal(asked.length, 0, 'nothing sensitive: not asked in auto mode');
+  const declined = await auto.check(act, { steps: [{ action: 'click', element: 1 }, { action: 'wait', seconds: 1 }] });
+  assert.equal(declined.ok, false);
+  assert.match(asked[0].warning, /^Step 1 of 2: This clicks "Send" in Mail/);
+
+  const { newDive } = await import('../src/dive.mjs');
+  const p = new Permissions({ mode: 'auto', cwd: os.tmpdir(), ask: null });
+  p.dive = newDive('drive', 5);
+  const three = { steps: [{ action: 'press', keys: 'cmd+n' }, { action: 'type', text: 'a' }, { action: 'press', keys: 'tab' }] };
+  assert.equal((await p.check(act, three)).ok, true);
+  assert.equal(p.dive.actions, 3, 'each step counts');
+  const over = await p.check(act, three);
+  assert.equal(over.ok, false);
+  assert.match(over.reason, /would go past this message's 5 screen actions \(diveMaxSteps\); 2 are left/);
+  assert.equal(p.dive.actions, 3);
+  p.dive = newDive('guide', 5);
+  assert.equal((await p.check(act, { steps: [{ action: 'move', x: 1, y: 1 }, { action: 'wait', seconds: 1 }] })).ok, true);
+  assert.match((await p.check(act, { steps: [{ action: 'move', x: 1, y: 1 }, { action: 'type', text: 'x' }] })).reason, /guide mode/);
   setDesktop(null);
 });
 

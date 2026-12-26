@@ -56,7 +56,7 @@ export const describeVoice = ({ speak, listen } = {}) =>
 const DOES = {
   'dry-run': 'DRY RUN: look at the screen as often as you need, but do not use screen_act (it is refused). Write the numbered steps you would take — what to click or type, where, and why — and point out anything that would send, delete, pay or publish.',
   guide: 'GUIDE: the user does the clicking. Look at the screen, then walk them through one step at a time: say exactly what to click or type and where. You may point with screen_act action "move" (and "wait"); every other action is refused. Look again after they act, before the next step.',
-  drive: 'DRIVE: do the task yourself with screen_act, one action at a time, looking at the result after each. Prefer keyboard shortcuts and "open" over hunting for icons.',
+  drive: 'DRIVE: do the task yourself with screen_act, quickly: whenever you can predict the next few actions (shortcuts, typing, Return, opening an app or a page), send them together as steps in one screen_act and look once at the end; one step at a time only where you must see the result first. Prefer keyboard shortcuts and "open" over hunting for icons.',
 };
 
 /** The note put under every message while a dive is on: what the mode allows, and the rules that always hold. */
@@ -81,12 +81,18 @@ export const divePrompt = (task) => `Dive task: ${task}`;
  */
 export function diveRefusal(dive, args = {}) {
   if (!dive) return null;
-  const action = String(args.action ?? '');
+  const steps = actionsIn(args);
   if (dive.mode === 'dry-run') return 'Not done: this dive is a dry run, so the mouse and keyboard are not used. Write the step you would take instead, and go on with the plan.';
-  if (dive.mode === 'guide' && !['move', 'wait'].includes(action)) return 'Not done: in guide mode the user does the clicking and typing. Tell them what to do (you may point with action "move"), then look again once they have.';
+  if (dive.mode === 'guide' && !steps.every((s) => ['move', 'wait'].includes(String(s?.action ?? '')))) return 'Not done: in guide mode the user does the clicking and typing. Tell them what to do (you may point with action "move"), then look again once they have.';
+  if (dive.mode === 'drive' && dive.actions + steps.length > dive.maxSteps && dive.actions < dive.maxSteps) {
+    return `Not done: these ${steps.length} steps would go past this message's ${dive.maxSteps} screen actions (diveMaxSteps); ${dive.maxSteps - dive.actions} are left. Send fewer steps, or stop and say what is left.`;
+  }
   if (dive.mode === 'drive' && dive.actions >= dive.maxSteps) return `Not done: this message has used its ${dive.maxSteps} screen actions (diveMaxSteps). Stop here, say what you did and what is left; the user can say "continue" for more.`;
   return null;
 }
+
+/** The actions one screen_act takes: its steps when it has them, or itself. */
+export const actionsIn = (args = {}) => (Array.isArray(args?.steps) && args.steps.length ? args.steps : [args]);
 
 /** One line on the dive for /dive, /status and the notices. */
 export const describeDive = (dive) =>
