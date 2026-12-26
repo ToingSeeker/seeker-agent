@@ -9,7 +9,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 process.env.SEEKER_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-dive-voice-home-'));
-const { Narrator, hear, isStopCommand, record, silenceEvent, speak, spokenText, voiceRound } = await import('../src/dive-voice.mjs');
+const { Narrator, hear, instantAction, isStopCommand, record, silenceEvent, speak, spokenText, voiceRound } = await import('../src/dive-voice.mjs');
 const { describeDive, diveNote, newDive, parseVoice, voiceOf } = await import('../src/dive.mjs');
 const { DEFAULTS, SETTINGS } = await import('../src/config.mjs');
 const { Permissions } = await import('../src/permissions.mjs');
@@ -357,4 +357,22 @@ test('dive voice: a reply already narrated is not read again; the round waits fo
   await second.done;
   clearInterval(keepAlive);
   assert.deepEqual(steps, ['narrate Masih jalan.', 'cut'], 'typing cut the narrator off, and nothing was listened for');
+});
+
+test('dive voice: short commands said by themselves are screen actions done without the model', () => {
+  assert.deepEqual(instantAction('Scroll down.'), { action: 'scroll', dy: 5 });
+  assert.deepEqual(instantAction('tolong gulir ke bawah dong'), { action: 'scroll', dy: 5 });
+  assert.deepEqual(instantAction('ke atas'), { action: 'scroll', dy: -5 });
+  assert.deepEqual(instantAction('Tab baru'), { action: 'press', keys: 'cmd+t' });
+  assert.deepEqual(instantAction('open a new tab'), { action: 'press', keys: 'cmd+t' });
+  assert.deepEqual(instantAction('kembali'), { action: 'press', keys: 'cmd+[' });
+  assert.deepEqual(instantAction('go forward'), { action: 'press', keys: 'cmd+]' });
+  assert.deepEqual(instantAction('Undo!'), { action: 'press', keys: 'cmd+z' });
+  assert.deepEqual(instantAction('Open Safari.'), { action: 'open', app: 'safari' });
+  assert.deepEqual(instantAction('buka visual studio'), { action: 'open', app: 'visual studio' });
+  assert.deepEqual(instantAction('buka google.com'), { action: 'open', url: 'https://google.com' });
+  // Anything longer or different is for the model.
+  for (const words of ['scroll down to the comments', 'buka file laporan di desktop', 'kembali ke halaman utama', 'open', 'stop', '', 'kirim pesan ke Budi', 'open safari; rm -rf']) {
+    assert.equal(instantAction(words), null, words);
+  }
 });

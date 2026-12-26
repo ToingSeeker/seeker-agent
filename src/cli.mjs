@@ -862,12 +862,16 @@ export async function main(argv) {
     if (input === null) break;
     if (typeof input === 'object' && typeof input.voice === 'string') {
       // Heard on the Mac's microphone in a dive: words for the model, never a /command or a `!` line.
-      const { isStopCommand } = await import('./dive-voice.mjs');
+      const { instantAction, isStopCommand } = await import('./dive-voice.mjs');
       ui.userEcho(`(voice) ${input.voice}`);
       if (isStopCommand(input.voice)) {
         await runCommand('/dive off', { agent, ui, term, config, permissions, session, hub, mods, autonomy: getAutonomy }).catch((err) => ui.error(`  ${err.message}`));
         continue;
       }
+      // A short command ("scroll down", "tab baru", "open Safari") is done at once, without the model; one
+      // that is refused or fails goes to the model as words.
+      const instant = permissions.dive?.mode === 'drive' ? instantAction(input.voice) : null;
+      if (instant && (await agent.runInstant(instant).catch(() => false))) continue;
       await turn(input.voice);
       await pursueGoal();
       continue;

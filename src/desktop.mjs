@@ -412,11 +412,17 @@ export class Desktop {
    * Does one action, or a batch of them (`steps`) one after another, then looks at the screen once.
    * Returns the tool result. A step of a batch that fails ends it there: the steps before it stay done.
    */
-  async act(args, { signal } = {}) {
+  async act(args, { signal, look = true } = {}) {
     if (this.platform !== 'darwin') throw new ToolError('Controlling the screen works only on macOS.');
     const steps = batchOf(args);
     if (!steps) {
       const said = await this.#step(args, signal);
+      // Without the look (an instant voice command, src/dive-voice.mjs): the last look's control ids no longer
+      // match the screen, so none can be aimed at until the next look.
+      if (!look) {
+        if (this.last) this.last = { ...this.last, elements: [] };
+        return { output: `Done: ${said}.`, note: said };
+      }
       await this.#settle(args);
       const after = await this.look({ elements: args.look_elements !== false });
       return { ...after, output: `Done: ${said}. The screen now:\n${after.output}`, note: said };
@@ -662,6 +668,8 @@ export const DESKTOP_TOOLS = [
     // Looked at by the permission check (src/permissions.mjs).
     warning: (args) => desktop().warning(args),
     async run(args, ctx) {
+      // An instant voice command (src/dive-voice.mjs instantAction) is not looked at afterwards: no model is waiting for it.
+      if (ctx.instant) return desktop().act(args, { signal: ctx.signal, look: false });
       if (!ctx.vision) throw new ToolError('The current model cannot see images, so it cannot work the screen. Tell the user; they can switch to a vision model with /model.');
       return desktop().act(args, { signal: ctx.signal });
     },
