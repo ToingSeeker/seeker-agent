@@ -616,7 +616,11 @@ perlu di-deploy ulang untuk fitur ini.
 `screen_look` mengambil gambar layar utama dan mendaftar kontrol di jendela depan (tombol, kolom, link)
 beserta posisinya, dibaca lewat Accessibility API. `screen_act` melakukan satu hal dengan mouse atau keyboard:
 klik, klik ganda atau klik kanan, gerak, drag, scroll, mengetik, menekan kombinasi tombol seperti `cmd+s`,
-membuka aplikasi atau alamat web, atau menunggu. Setelah tiap aksi ia melihat layar lagi. Tidak ada yang
+membuka aplikasi atau alamat web, atau menunggu. Setelah tiap aksi ia melihat layar lagi. Aksi yang sudah bisa
+ditebak (shortcut, mengetik, Return) dikirim sebagai maksimal 10 `steps` dalam satu panggilan, dijalankan beruntun
+dengan satu kali melihat layar di akhir: hanya langkah pertama yang boleh klik atau drag, dan tiap tombol berikutnya
+dinilai ulang terhadap aplikasi yang saat itu di depan, jadi tombol yang akan mengirim pesan di sana tidak ditekan
+kalau belum ditanyakan. Tidak ada yang
 perlu di-install: gambarnya dari `screencapture` dan `sips`, mouse dan keyboard lewat `osascript`.
 
 Butuh model yang bisa melihat gambar; Claude dan model vision lain paling bagus. Terminal tempat SEEKER jalan

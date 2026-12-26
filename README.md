@@ -218,7 +218,10 @@ this.
 `screen_look` takes a picture of the main display and lists the controls of the front window (buttons, fields,
 links) with their positions, read through the Accessibility API. `screen_act` does one thing with the mouse
 or keyboard: click, double or right click, move, drag, scroll, type, press a key combination such as `cmd+s`,
-open an app or a web address, or wait. After every action it looks at the screen again. Nothing is installed
+open an app or a web address, or wait. After every action it looks at the screen again. Actions it can already
+predict (a shortcut, typing, Return) it sends as up to 10 `steps` in one call, done back to back with one look at
+the end: only the first step may click or drag, and each later key is judged again against the app then in front,
+so one that would send a message there is not pressed unless it was asked about. Nothing is installed
 for this: the picture comes from `screencapture` and `sips`, and the mouse and keyboard go through `osascript`.
 
 It needs a model that can see images; Claude and other vision models work best. The terminal SEEKER runs in
