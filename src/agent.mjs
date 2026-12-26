@@ -1372,6 +1372,8 @@ export class Agent {
       message.content += `\n\n${await this.#orchestrate(signal)}`;
       this.lookOnlyNext = ORCH_LOOKING;
     }
+    // A dive's message comes with the screen already looked at, so the model's first step is an action, not a look.
+    if (this.permissions?.dive && !this.review && !this.parent) await this.#firstLook(message, signal);
     let compactions = 0;
     // A turn that may only look (/review): tools that change something are refused until it ends.
     const lookOnly = this.lookOnlyNext ?? null;
@@ -1430,6 +1432,24 @@ export class Agent {
     if (this.permissions?.planning && !this.talking && !this.review && !this.parent && !signal.aborted) ui.notice('  Plan mode: nothing was changed. /plan go carries the plan out · /plan off leaves plan mode.');
     // Not awaited: the user has their answer and can type; the review works behind it.
     if (!signal.aborted) this.reviewing = this.#reviewTurn().catch(() => {});
+  }
+
+  /**
+   * Looks at the screen for a dive's message before the model is asked (src/dive.mjs), through the same
+   * permission check and hooks as the model's own screen_look, and attaches the picture and controls to the
+   * message. That saves the model a whole reply whose only job is to ask for the look. Not done for a provider
+   * that runs its own tools (Claude Code), whose messages carry no pictures, nor for a model that cannot see.
+   */
+  async #firstLook(message, signal) {
+    if (this.provider.ownTools || !this.caps.tools || !this.caps.vision || signal.aborted) return;
+    if (!this.tools().some((t) => t.name === 'screen_look')) return;
+    const result = await this.#runTool({ id: 'dive-first-look', function: { name: 'screen_look', arguments: {} } }, signal);
+    if (typeof result === 'string') {
+      message.content += `\n\n[SEEKER tried to look at the screen for you before this message: ${result}]`;
+      return;
+    }
+    message.images = [...(message.images ?? []), ...result.images];
+    message.content += `\n\n[The screen as this message was sent (screen_look, taken by SEEKER; the picture is attached). Act on it: no need to look again before your first action.\n${result.content}]`;
   }
 
   /** Attaches what the `@file:` / `@diff` / `@url:` words in a message point to. */

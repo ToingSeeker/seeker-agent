@@ -339,3 +339,49 @@ test('desktop: the agent offers the tools only when switched on, and the picture
     setDesktop(null);
   }
 });
+
+test('desktop: a dive message comes with the screen already looked at, through the usual permission check', async () => {
+  if (process.platform !== 'darwin') return; // the screen tools are macOS only
+  const { newDive } = await import('../src/dive.mjs');
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-desktop-')));
+  const { desktop, state } = fakeMac({ elements: [SEND] });
+  setDesktop(desktop);
+  const done = (content) => [{ message: { content }, done: true, prompt_eval_count: 10, eval_count: 5 }];
+  const server = await fakeOllama([done('I see TextEdit.'), done('Not looking.'), done('Plain answer.')]);
+  try {
+    const ui = new Proxy({}, { get: (_, key) => (key === 'answerStream' ? () => ({ push() {}, flush() {} }) : key === 'c' ? new Proxy({}, { get: () => (x) => String(x) }) : key === 'screen' ? undefined : () => {}) });
+    const make = (permissions, vision = true) => {
+      const config = { ...DEFAULTS, host: server.host, model: 'vision-model', review: false, checkpoints: false, bundledSkills: false, desktop: false };
+      return new Agent({ config, ui, permissions, provider: createProvider('ollama', config), info: { tools: true, thinking: false, vision, context: null }, cwd });
+    };
+    const allowed = new Permissions({ mode: 'auto', cwd, ask: null });
+    allowed.dive = newDive('drive', 5);
+    await make(allowed).runTurn('Dive task: write a haiku');
+    // The model's very first request already holds the picture and the controls.
+    const first = server.requests[0].messages.filter((m) => m.role === 'user').at(-1);
+    assert.match(first.content, /Dive task: write a haiku/);
+    assert.match(first.content, /The screen as this message was sent[\s\S]*Screen: 1440x600 pixels[\s\S]*\[1\] button "Send"/);
+    assert.deepEqual(first.images, [JPEG.toString('base64')]);
+    assert.equal(state.execs.filter(([f]) => f.endsWith('screencapture')).length, 1);
+    assert.equal(allowed.dive.actions, 0, 'a look is not an action');
+
+    // Declined: no picture leaves the Mac, and the model is told why there is none.
+    const declined = new Permissions({ mode: 'ask', cwd, ask: async () => 'n' });
+    declined.dive = newDive('drive', 5);
+    await make(declined).runTurn('Dive task: write a haiku');
+    const second = server.requests[1].messages.filter((m) => m.role === 'user').at(-1);
+    assert.match(second.content, /SEEKER tried to look at the screen for you before this message: /);
+    assert.ok(!second.images?.length, 'nothing is attached when the look was declined');
+    assert.equal(state.execs.filter(([f]) => f.endsWith('screencapture')).length, 1, 'no screenshot was taken');
+
+    // A model that cannot see gets no look; neither does a message outside a dive.
+    const blind = new Permissions({ mode: 'auto', cwd, ask: null });
+    blind.dive = newDive('drive', 5);
+    await make(blind, false).runTurn('Dive task: write a haiku');
+    assert.ok(!server.requests[2].messages.at(-1).content.includes('The screen as this message was sent'));
+    assert.equal(state.execs.filter(([f]) => f.endsWith('screencapture')).length, 1);
+  } finally {
+    server.close();
+    setDesktop(null);
+  }
+});

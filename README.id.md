@@ -654,8 +654,10 @@ Ada tiga mode, ditulis sebelum tugas atau diambil dari setelan `diveMode`:
 Mode dijaga oleh pemeriksaan izin, bukan cuma diminta ke model: di dry-run semua aksi ditolak, di guide semua
 aksi kecuali menunjuk, apa pun mode persetujuannya. Di drive satu pesan boleh memakai paling banyak
 `diveMaxSteps` aksi (30); setelah itu SEEKER berhenti dan bilang sudah sampai mana, dan "lanjut" memberi jatah
-yang sama lagi. Dive juga jalan dengan engine Claude Code: tool layar dipinjamkan lewat server tool SEEKER
-sendiri dan melewati pemeriksaan yang sama. `/dive` tidak tersedia dari HP.
+yang sama lagi. Tiap pesan dive dikirim ke model dengan layar yang sudah dilihat (lewat pemeriksaan yang sama
+dengan `screen_look` milik model), jadi balasan pertamanya bisa langsung beraksi, tidak perlu minta melihat dulu.
+Dive juga jalan dengan engine Claude Code: tool layar dipinjamkan lewat server tool SEEKER sendiri dan melewati
+pemeriksaan yang sama (di sana model sendiri yang melihat layar pertama kali). `/dive` tidak tersedia dari HP.
 
 **Dive dengan suara.** `/dive voice on` membuat dive bisa dijalankan tanpa tangan di Mac: balasan dibacakan sambil
 ditulis, kalimat demi kalimat, jadi kamu mendengar apa yang akan dikerjakan SEEKER selagi ia bekerja; setelah
