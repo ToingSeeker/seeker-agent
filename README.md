@@ -255,8 +255,10 @@ step. Three modes, named before the task or taken from the `diveMode` setting:
 The mode is held by the permission check, not only asked of the model: in dry-run every action is refused, in
 guide every action but pointing, whatever the approval mode. In drive one message may take at most
 `diveMaxSteps` actions (30); then SEEKER stops and says where it got to, and "continue" gives it as many again.
+Each dive message goes to the model with the screen already looked at (through the same check as the model's
+own `screen_look`), so its first reply can act instead of asking to look.
 Dive works with the Claude Code engine too: the screen tools are lent to it through SEEKER's own tool server
-and pass the same checks. `/dive` is not available from the phone.
+and pass the same checks (there the model takes the first look itself). `/dive` is not available from the phone.
 
 **Dive by voice.** `/dive voice on` makes the dive hands-free on the Mac: the reply is read aloud as it is
 written, a sentence at a time, so you hear what SEEKER is about to do while it works; once it is done SEEKER
