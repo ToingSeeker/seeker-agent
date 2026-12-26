@@ -10,8 +10,16 @@
 //
 // Steering (V3-03): a steer raises the intent revision first, so any action already planned for the old
 // instruction is refused by the companion, then reaches the model at its next step.
+//
+// What is said or typed while SEEKER works is never dropped (instruct):
+//   idle                     it is the next instruction (hooks.next)
+//   working, a steer         held for the step in progress (hooks.steer), read by the model before its next step
+//   working, a correction    "bukan", "salah", "wait"… (router.mjs isCorrection): the step stops at once
+//                            (hooks.interrupt) and the words run next — heard in the partial transcript already,
+//                            so the dive stops while the user is still talking
+//   working, cannot steer    the provider takes nothing mid-step: the same as a correction, never silently lost
 import { interactionLabel } from './capabilities.mjs';
-import { earlyAction, routeInstruction } from './router.mjs';
+import { earlyAction, isCorrection, routeInstruction } from './router.mjs';
 import { DiveSession, stateLabel } from './session.mjs';
 import { telemetry } from './telemetry.mjs';
 
@@ -26,9 +34,12 @@ export function approvalCard({ tool, args, warning }, { app = '', summary = '' }
 }
 
 /**
- * Joins the native engine's companion to this SEEKER. `hooks`: stop() — stop the step in progress; inject(text)
- * — a new instruction typed in the app while idle; steer(text) — while working; ended(reason) — the app is gone.
- * Returns { show(text, tone), ask(request, terminalAsk), detach() }.
+ * Joins the native engine's companion to this SEEKER. `hooks`: stop(message) — stop the step in progress (the
+ * dive pauses); interrupt(reason) — stop the step in progress for a correction (the dive goes on); next(text,
+ * { from }) — run `text` as the next instruction, now when idle or once the stopped step has ended; steer(text) —
+ * hold it for the step in progress, true when taken; bargeIn() — SEEKER's own voice goes quiet; early(action);
+ * ended(reason) — the app is gone. `agent.busy` says whether a step is in progress.
+ * Returns { show(text, tone), ask(request, terminalAsk), instruct(text, from), detach() }.
  */
 export function attachNativeBridge({ desktop, permissions, config = {}, agent = null, ui = null, hooks = {}, summarize = () => '' }) {
   const client = desktop.client;
@@ -84,32 +95,70 @@ export function attachNativeBridge({ desktop, permissions, config = {}, agent = 
       ui?.notice?.(`  Dive mode: ${mode} (changed in the Seeker Dive app).`);
     }
   });
+  const busy = () => Boolean(agent?.busy);
+  // The step in progress stops for a correction: the revision goes up first, so the companion refuses anything
+  // planned before it, then the model call and the step are stopped. The dive itself is not paused.
+  const interrupt = async (reason) => {
+    await bump();
+    telemetry()?.count('corrections');
+    telemetry()?.event('correction', reason);
+    hooks.interrupt?.(reason);
+  };
+  let cutOff = false; // the step was already stopped by the partial words of this utterance
+  /**
+   * An instruction from the user while the dive is on (the composer, or the app's speech): see the top of this
+   * file. Returns how it went: 'next', 'steered' or 'redirected'.
+   */
+  const instruct = async (said, from) => {
+    const text = String(said ?? '').trim();
+    if (!text) return null;
+    const stopped = cutOff;
+    cutOff = false;
+    if (!busy() && !stopped) {
+      await bump();
+      hooks.next?.(text, { from });
+      return 'next';
+    }
+    if (!stopped && !isCorrection(text)) {
+      await bump();
+      if (hooks.steer?.(text)) {
+        telemetry()?.count('steers');
+        telemetry()?.event('steer', 'Instruction changed');
+        return 'steered';
+      }
+    }
+    // A correction, or a provider that cannot take it mid-step: the step stops and the words run next. What was
+    // held for the stopped step and never reached the model goes with them, ahead of them.
+    if (!stopped) await interrupt(isCorrection(text) ? 'Corrected while working' : 'Changed while working');
+    const held = agent?.takeSteers?.() ?? [];
+    hooks.next?.([...held, text].join('\n'), { from });
+    return 'redirected';
+  };
   on('user.intent', async ({ text } = {}) => {
     if (!String(text ?? '').trim()) return;
-    await bump();
     if (paused) {
+      await bump();
       paused = false;
       session.move('Planning');
       await client.request('session.resume', { intentRevision: revision }).catch(() => {});
     }
-    hooks.inject?.(String(text).trim());
+    await instruct(text, 'native');
   });
-  on('user.steer', async ({ text } = {}) => {
-    if (!String(text ?? '').trim()) return;
-    await bump();
-    telemetry()?.count('steers');
-    telemetry()?.event('steer', 'Instruction changed');
-    hooks.steer?.(String(text).trim());
-  });
+  on('user.steer', ({ text } = {}) => instruct(text, 'native'));
   // The app's on-device speech (V3-01/V3-10): partial words are shown as they come and cut SEEKER's own voice off
-  // (barge-in, V3-03); a low-risk reversible command may start before the sentence ends (V3-07); the final words
-  // are a new instruction — a steer when SEEKER is working, which raises the revision first.
+  // (barge-in, V3-03); a correction stops the step while the user is still talking; a low-risk reversible command
+  // may start before the sentence ends (V3-07); the final words are a new instruction (instruct).
   let earlyDone = null;
-  on('speech.partial', ({ text } = {}) => {
+  on('speech.partial', async ({ text } = {}) => {
     if (!String(text ?? '').trim()) return;
     client.notify('ui.transcript', { partial: String(text) });
     hooks.bargeIn?.();
-    if (!earlyDone && permissions.dive) {
+    if (!cutOff && busy() && isCorrection(text)) {
+      cutOff = true;
+      await interrupt('Corrected while working');
+      return;
+    }
+    if (!earlyDone && !busy() && permissions.dive) {
       const action = earlyAction(text, { mode: permissions.dive.mode });
       if (action) {
         earlyDone = action;
@@ -121,13 +170,15 @@ export function attachNativeBridge({ desktop, permissions, config = {}, agent = 
     const said = String(text ?? '').trim();
     const early = earlyDone;
     earlyDone = null;
-    if (!said) return;
+    if (!said) {
+      cutOff = false;
+      return;
+    }
     client.notify('ui.transcript', { final: said });
     // Already done from the partial words: not done twice.
     const routed = routeInstruction(said, { mode: permissions.dive?.mode });
     if (early && routed.route === 'local' && routed.action.action === early.action && routed.action.dy === early.dy) return;
-    await bump();
-    hooks.heard?.(said);
+    await instruct(said, 'voice');
   });
   on('speech.error', ({ message } = {}) => ui?.warn?.(`  Listening in the Seeker Dive app: ${message}`));
   on('approval.decision', ({ approvalId, approved } = {}) => {
@@ -174,6 +225,7 @@ export function attachNativeBridge({ desktop, permissions, config = {}, agent = 
       return paused;
     },
     session,
+    instruct,
     get revision() {
       return revision;
     },

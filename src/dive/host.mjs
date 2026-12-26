@@ -77,8 +77,10 @@ export async function runHost(argv, { connect = (opts) => NativeClient.connect({
     summarize: ({ tool, args }) => String(TOOL_BY_NAME.get(tool?.name)?.summary?.(args) ?? ''),
     hooks: {
       stop: () => agent.controller?.abort(),
-      inject: push,
-      steer: (text) => (agent.busy ? agent.steer(text) : push(text)),
+      // A correction stops the step; what was said is queued (next) and runs as soon as that step has ended.
+      interrupt: () => agent.controller?.abort(),
+      next: push,
+      steer: (text) => agent.steer(text),
       ended: (reason) => {
         ended = reason;
         agent.controller?.abort();

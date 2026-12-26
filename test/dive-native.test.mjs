@@ -181,7 +181,8 @@ test('bridge: Stop and takeover stop the step; a steer raises the revision first
   const desktop = await NativeDesktop.open({ connect: fake.connect });
   const permissions = { dive: { mode: 'drive', actions: 0, maxSteps: 10 } };
   const calls = [];
-  const bridge = attachNativeBridge({ desktop, permissions, hooks: { stop: (m) => calls.push(['stop', m]), steer: (t) => calls.push(['steer', t]), inject: (t) => calls.push(['inject', t]), ended: (r) => calls.push(['ended', r]) } });
+  const agent = { busy: true, provider: { id: 'ollama' } };
+  const bridge = attachNativeBridge({ desktop, permissions, agent, hooks: { stop: (m) => calls.push(['stop', m]), steer: (t) => (calls.push(['steer', t]), true), next: (t) => calls.push(['next', t]), ended: (r) => calls.push(['ended', r]) } });
   fake.emit('user.stop', { source: 'panel' });
   fake.emit('takeover', { source: 'mouse' });
   await sleep(30);
@@ -268,6 +269,10 @@ test('dive-host: a dive with no terminal takes its task and later instructions f
   fake.emit('user.intent', { text: 'now make the heading bold' });
   await sleep(80);
   assert.deepEqual(turns, ['Dive task: open TextEdit', 'now make the heading bold']);
+  // The app's speech reaches a dive with no terminal too (it was dropped before).
+  fake.emit('speech.final', { text: 'make it amber' });
+  await sleep(80);
+  assert.deepEqual(turns.at(-1), 'make it amber');
   fake.emit('session.ended', { reason: 'stopped in the app' });
   const result = await done;
   assert.equal(result.ended, 'stopped in the app');

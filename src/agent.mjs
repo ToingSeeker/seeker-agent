@@ -39,6 +39,8 @@ const KEEP_RECENT = 0.3;
 const SUMMARY_FILL = 0.7;
 // A turn that needs summarising this often is working on more than the context can hold.
 const MAX_COMPACTIONS_PER_TURN = 3;
+// How an instruction sent while a turn runs (steer) is put in front of the model.
+const STEER_NOTE = '[Sent by the user while you were working — take it into account from here on]';
 // How long a provider keeps a conversation cached when it does not say (most keep it about this long).
 const CACHE_MINUTES = 5;
 // Below this many tokens of context (and always on a local model), tools with a short description send that one.
@@ -144,6 +146,7 @@ export class Agent {
     // Helpers running side by side (see #delegateMany).
     this.helpers = new Set();
     this.steers = []; // instructions sent while a turn runs, waiting for its next step
+    this.providerSteer = null; // while a steerable provider (Claude Code) replies: hands it an instruction at once
     this.pendingNotes = []; // things done between messages (a dive's instant voice command), told with the next one
     // The conversation's file on disk, set by the interface; session_search leaves it out of its results.
     this.session = null;
@@ -285,16 +288,24 @@ export class Agent {
    * request, so there is no step between which to put it.
    */
   get canSteer() {
-    return Boolean(this.caps.tools) && !this.provider.ownTools;
+    return Boolean(this.caps.tools) && (!this.provider.ownTools || Boolean(this.provider.steerable));
   }
 
   /**
-   * Holds an instruction for the turn in progress; the model reads it before its next step.
+   * Holds an instruction for the turn in progress; the model reads it before its next step. A provider that runs
+   * its own tools and can be steered (Claude Code) is handed it straight away, and folds it in between its own
+   * tool rounds; it is added to the turn's message too, so the history still says it was sent.
    * @param {() => void} [onDelivered]  called when it is put in front of the model
    * @returns {boolean} false when it cannot be taken: no turn is running, or this provider cannot be steered
    */
   steer(text, onDelivered = () => {}) {
     if (!this.controller || this.controller.signal.aborted || !this.canSteer) return false;
+    if (this.provider.ownTools) {
+      if (!this.providerSteer?.(`${STEER_NOTE}\n${text}`)) return false;
+      if (this.turn?.message) this.turn.message.content += `\n\n${STEER_NOTE}\n${text}`;
+      onDelivered();
+      return true;
+    }
     this.steers.push({ text, onDelivered });
     return true;
   }
@@ -308,7 +319,7 @@ export class Agent {
   #deliverSteers() {
     if (!this.steers.length) return false;
     for (const { text, onDelivered } of this.steers.splice(0)) {
-      this.messages.push({ role: 'user', content: `[Sent by the user while you were working — take it into account from here on]\n${text}` });
+      this.messages.push({ role: 'user', content: `${STEER_NOTE}\n${text}` });
       onDelivered();
     }
     return true;
@@ -562,7 +573,12 @@ export class Agent {
       think: this.caps.thinking ? think : undefined,
       signal,
       cwd: this.cwd,
-      hooks: { permission: (request) => this.#externalPermission(request), tools: this.#lentTools(signal) },
+      hooks: {
+        permission: (request) => this.#externalPermission(request),
+        tools: this.#lentTools(signal),
+        // A provider that can take an instruction mid-reply (Claude Code) hands over how, and takes it back (null).
+        steerWith: (send) => (this.providerSteer = typeof send === 'function' ? send : null),
+      },
     });
   }
 
@@ -1521,6 +1537,7 @@ export class Agent {
       if (lookOnly && this.permissions) this.permissions.lookOnly = null;
       this.#endDiveModel();
       this.controller = null;
+      this.providerSteer = null;
       ui.ensureNewline();
     }
     if (this.shellHooks && !this.review && !this.parent && !signal.aborted) this.shellHooks.run('post_llm_call', { extra: { response: this.messages.at(-1)?.content ?? '' } }).catch(() => {});
