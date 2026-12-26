@@ -19,6 +19,8 @@ import { Session } from './session.mjs';
 import { McpHub, readServers } from './mcp.mjs';
 import { pickList } from './menu.mjs';
 import { TOOL_BY_NAME, stopAllProcesses } from './tools.mjs';
+import { desktop as screenDesktop } from './desktop.mjs';
+import { attachNativeBridge } from './dive/native-bridge.mjs';
 import { UI, gitInfo, tildify, truncate } from './ui.mjs';
 
 const USAGE = `SEEKER v${VERSION} — your local coding companion, running on Ollama
@@ -169,6 +171,12 @@ function permissionAsker(ui, term) {
 }
 
 export async function main(argv) {
+  // Started by the Seeker Dive app's Start Dive (src/dive/host.mjs): a dive with no terminal.
+  if (argv[0] === 'dive-host') {
+    const { runHost } = await import('./dive/host.mjs');
+    await runHost(argv.slice(1));
+    process.exit(0);
+  }
   let opts;
   try {
     opts = parseArgs(argv);
@@ -479,19 +487,65 @@ export async function main(argv) {
   const port = term ? new TerminalLink({ info }) : null;
   const mirror = port ? new Workspace(port, cwd, { id: terminalId(cwd), terminal: true }) : null;
   let phoneAsker = null;
-  const permissions = new Permissions({ mode: config.permissionMode, cwd, ask: term ? eitherAsker(permissionAsker(ui, term), { port, term, ui, phone: (request) => phoneAsker?.(request) }) : null , autoLearn: config.autoLearn });
+  const terminalAsker = term ? eitherAsker(permissionAsker(ui, term), { port, term, ui, phone: (request) => phoneAsker?.(request) }) : null;
+  // In a dive on the native engine a question is asked on the Seeker Dive app's approval card as well.
+  const permissions = new Permissions({ mode: config.permissionMode, cwd, ask: terminalAsker && ((request) => (nativeBridge && permissions.dive ? nativeBridge.ask(request, terminalAsker, () => term.cancelWait()) : terminalAsker(request))), autoLearn: config.autoLearn });
   if (opts.plan) permissions.planning = true;
   // A dive's overlay and hotkey (src/dive-overlay.mjs): a helper that runs while a dive is on, on a Mac. The
   // overlay hears of each step from the same calls the screen does.
   let diveOverlay = null;
   let diveStep = '';
   let diveVoiceController = null;
+  // On the native engine (diveEngine native/auto) the Seeker Dive app is the dive's face instead: status, approval
+  // cards, Stop, Pause, steer (src/dive/native-bridge.mjs).
+  let nativeBridge = null;
+  const stopTurn = () => (mirror ? mirror.stop() : agent.controller?.abort());
   const diveShow = (text, tone = 'work') => {
     const dive = permissions.dive;
+    if (dive && nativeBridge) return nativeBridge.show(text, tone);
     if (!dive || !diveOverlay?.running) return;
     diveOverlay.show(`Dive · ${dive.mode}${dive.mode === 'drive' ? ` ${dive.actions}/${dive.maxSteps}` : ''} · ${text}`, tone);
   };
   const syncDive = () => {
+    const screenNow = screenDesktop();
+    if (term && permissions.dive && screenNow.engine === 'native' && screenNow.client && !screenNow.client.closed) {
+      diveOverlay?.stop();
+      if (nativeBridge?.desktop !== screenNow) {
+        nativeBridge?.detach();
+        nativeBridge = attachNativeBridge({
+          desktop: screenNow,
+          permissions,
+          config,
+          agent,
+          ui,
+          summarize: ({ tool, args }) => String(TOOL_BY_NAME.get(tool?.name)?.summary?.(args) ?? ''),
+          hooks: {
+            stop: (message) => {
+              narrator?.stop();
+              if (agent.busy) {
+                stopTurn();
+                term.cancelWait();
+              } else diveVoiceController?.abort();
+              ui.notice(`  ${message}`);
+            },
+            inject: (text) => (agent.busy ? agent.steer(text) : term.inject({ voice: text, from: 'native' }) || term.typeIn(text)),
+            steer: (text) => (agent.busy ? agent.steer(text) : term.inject({ voice: text, from: 'native' }) || term.typeIn(text)),
+            ended: async (reason) => {
+              ui.warn(`  ${reason}`);
+              if (agent.busy) stopTurn();
+              const { endDive } = await import('./dive.mjs');
+              endDive(permissions, config);
+              nativeBridge?.detach();
+              nativeBridge = null;
+            },
+          },
+        });
+        nativeBridge.desktop = screenNow;
+      }
+      return;
+    }
+    nativeBridge?.detach();
+    nativeBridge = null;
     if (!term || !permissions.dive || process.platform !== 'darwin') return diveOverlay?.stop();
     diveOverlay ??= new DiveOverlay({
       // Pressed in any app: the step in progress stops (and a question open in the terminal is answered no),
@@ -861,9 +915,10 @@ export async function main(argv) {
     voiceRound?.abort();
     if (input === null) break;
     if (typeof input === 'object' && typeof input.voice === 'string') {
-      // Heard on the Mac's microphone in a dive: words for the model, never a /command or a `!` line.
+      // Heard on the Mac's microphone (or typed in the Seeker Dive app) in a dive: words for the model, never a
+      // /command or a `!` line.
       const { instantAction, isStopCommand } = await import('./dive-voice.mjs');
-      ui.userEcho(`(voice) ${input.voice}`);
+      ui.userEcho(`${input.from === 'native' ? '(Seeker Dive)' : '(voice)'} ${input.voice}`);
       if (isStopCommand(input.voice)) {
         await runCommand('/dive off', { agent, ui, term, config, permissions, session, hub, mods, autonomy: getAutonomy }).catch((err) => ui.error(`  ${err.message}`));
         continue;

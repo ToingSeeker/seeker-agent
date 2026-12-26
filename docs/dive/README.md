@@ -15,7 +15,7 @@ measured and what was not; numbers without a measurement are not claimed.
 | V1-06 no obsolete element ids | `src/desktop.mjs` (`STALE_CONTROLS`, batch aiming rule) | `test/dive-telemetry.test.mjs` |
 | V1-07 stop is never reported as done | `src/desktop.mjs` (batch abort), `agent.mjs lastTurn`, record `outcome` | `test/dive-telemetry.test.mjs` |
 | V1-08 text-only metrics | `~/.seeker/dive/metrics.jsonl` (`diveMetrics`) | `test/dive-telemetry.test.mjs` |
-| V1-09 real-device benchmark and a fixture | `bench/dive-real.mjs` (looks only) | — (run by hand) |
+| V1-09 real-device benchmark and a fixture | `bench/dive-real.mjs` (looks only), fixture: `SeekerDive --fixture` | — (run by hand) |
 
 ### Baseline measured on the reference Mac
 
@@ -31,3 +31,27 @@ M1 Max, 64 GB, macOS 27.2, legacy engine, SEEKER's terminal in front, `node benc
 Not measured yet: model time and time to first action on real models, end-to-end task duration, cold vs warm
 model, network conditions. The offline benchmark (`bench/dive-speed.mjs`) uses fixture values and is labelled
 simulated in its JSON/CSV output; do not compare it with real runs.
+
+## V2 — native companion
+
+Node side: `src/dive/native-client.mjs`, `native-desktop.mjs`, `native-bridge.mjs`, `engine.mjs`, `host.mjs`;
+tests in `test/dive-native.test.mjs` (a fake companion on a scratch socket). Swift side: `native/SeekerDive`.
+Contract: `protocol/dive-ipc-v1.md`. `diveEngine` defaults to `legacy`; `native` is opt-in beta.
+
+Measured on the same Mac (`node bench/dive-real.mjs --engine native|legacy --reps 30`, a picture every look):
+
+| One look | P50 | P95 |
+|---|---|---|
+| legacy (screencapture + sips + JXA) | 4,236 ms | 4,393 ms |
+| native (newest SCK frame + AX cache) | 16 ms | 33 ms |
+
+The native AX figure there is mostly cache hits (the screen was still); uncached `ax.snapshot` measured 37 ms
+(Safari, 150 controls) to 415 ms. End to end through SEEKER's native engine on the fixture window: click a field,
+type, click Send, each followed by a look — 1.5 s for the three, verified by the field's value and the "Sent"
+label; an action carrying an old intent revision was refused by the companion.
+
+Known: on a display where something always animates, `wait.until stable` never holds, so the wait after an action
+is capped at the legacy 400 ms pause (never slower than legacy, not faster there either).
+
+Not done: Developer ID signing and notarization (the build is ad-hoc signed), a supported-macOS audit beyond the
+reference Mac.

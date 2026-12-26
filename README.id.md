@@ -715,6 +715,21 @@ auto, karena tidak ada yang bisa memastikan apa yang terkena. Setelah aksi yang 
 suara), id dan posisi kontrol yang lama ditolak sampai look berikutnya. Batch yang dihentikan dengan Esc atau hotkey
 menyebut langkah mana yang sudah jalan dan tidak pernah dilaporkan selesai.
 
+**Engine native (beta).** `diveEngine native` (atau `auto`) memindahkan mata dan tangan dive ke **Seeker Dive**,
+aplikasi menu bar kecil (`native/SeekerDive`, Swift): ScreenCaptureKit menyimpan frame terbaru di memori, kontrol
+jendela datang dari cache yang dijaga terkini oleh Accessibility API, dan input lewat CGEvent. Pemeriksaan keamanan
+dan pesan ke model tetap sama, dan jeda sesudah aksi menunggu layar tenang, bukan 400 ms tetap. Panel melayang aplikasinya menunjukkan
+apa yang sedang dikerjakan dive, kotak untuk mengarahkannya ("Steer or ask anything…"), Guide/Drive, Pause dan Stop;
+pertanyaan muncul sebagai kartu persetujuan di sana dan di terminal, mana yang dijawab duluan yang berlaku; target
+dive dilingkari di layar; Inspector menampilkan aktivitas dan waktu per tahap. Stop, Pause, atau menggerakkan mouse
+sendiri langsung menjeda input di dalam aplikasi; tidak ada yang direncanakan sebelumnya yang jalan sesudahnya
+(instruksi baru atau Resume menaikkan revisi intent). Kalau aplikasinya hilang, dive berhenti; engine tidak pernah
+ditukar di tengah dive. Build dan pasang dengan `native/SeekerDive/build.sh --install` (macOS 13+; build-nya
+ditandatangani ad hoc — belum dinotarisasi, yang butuh Developer ID). Dijalankan oleh SEEKER, ia memakai izin Screen
+Recording dan Accessibility terminal; dibuka sendiri, ia meminta izinnya sendiri. **Start Dive** di menu bar-nya
+menjalankan `seeker dive-host`, dive tanpa terminal sama sekali, setelah `seeker dive` pernah dijalankan sekali.
+Protokol di antara keduanya ada di `protocol/dive-ipc-v1.md`.
+
 ## Pasang
 
 Butuh Node ≥ 22 dan Ollama dengan model yang mendukung tool calling.
@@ -1190,6 +1205,12 @@ rantainya.
 | `src/dive-voice.mjs` | `/dive voice`: balasan dibacakan (`say` atau Azure), mikrofon Mac direkam sampai kamu jeda, "stop" dikenali |
 | `src/dive-overlay.mjs` | Hotkey dive (terdengar di aplikasi mana pun: menghentikan langkah, membawa SEEKER kembali) dan strip di atas layar |
 | `src/dive/telemetry.mjs` | Waktu per tahap dive (monotonik), P50/P95, dan catatan teks per dive |
+| `src/dive/engine.mjs` | `diveEngine`: legacy, native atau auto, dipilih sekali per dive; tidak pernah ditukar di tengah dive |
+| `src/dive/native-client.mjs` | Socket lokal ke aplikasi Seeker Dive (protocol/dive-ipc-v1.md): handshake token, request, event |
+| `src/dive/native-desktop.mjs` | Engine native: pemeriksaan Desktop yang sama di atas frame, cache AX, input dan wait aplikasinya |
+| `src/dive/native-bridge.mjs` | Aplikasi sebagai wajah dive: status, kartu persetujuan, Stop/Pause/takeover, steer |
+| `src/dive/host.mjs` | `seeker dive-host`: dive tanpa terminal, dimulai dari menu bar aplikasi |
+| `native/SeekerDive/` | Aplikasi pendamping Seeker Dive (Swift): ScreenCaptureKit, AX, CGEvent, suara on-device, panel, inspector |
 | `src/images.mjs` | gambar dalam percakapan: mencari file yang disebut di pesan, memuatnya, clipboard, pratinjau dan gambar utuh untuk HP, gambar Quick Look di kartu file |
 | `src/transfer.mjs` | file utuh antara HP dan Mac: potongan terenkripsi lewat relay, folder kiriman, dan file yang ditawarkan jawaban untuk didownload beserta isi kartunya (durasi video, waktu terakhir diubah) |
 | `src/mascot.mjs` | robot dan tulisan SEEKER di header, serta robot dan orang di tiap pesan, digambar sebagai piksel, beserta animasinya |

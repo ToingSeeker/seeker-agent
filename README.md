@@ -316,6 +316,21 @@ in auto mode, since nothing can tell what it hits. After an action that was not 
 old control ids and positions are refused until the next look. A batch stopped with Esc or the hotkey says which
 steps were done and is never reported as done.
 
+**Native engine (beta).** `diveEngine native` (or `auto`) moves the dive's eyes and hands into **Seeker Dive**,
+a small menu-bar app (`native/SeekerDive`, Swift): ScreenCaptureKit keeps the newest frame in memory, the window's
+controls come from a cache kept current by the Accessibility API, and input goes through CGEvent. Same safety
+checks, same messages to the model, and the pause after an action waits for the screen to settle instead of a fixed 400 ms. The app's floating
+panel shows what the dive is doing, a composer to steer it ("Steer or ask anything…"), Guide/Drive, Pause and
+Stop; questions appear as an approval card there and in the terminal, whichever answers first decides; a
+dive's targets are ringed on screen; the Inspector shows the activity and the stage timings. Stop, Pause or moving
+the mouse yourself pauses input inside the app at once; nothing planned before runs after it (a new instruction
+or Resume raises the intent revision). If the app goes away the dive stops; it never switches engines mid-dive.
+Build and install with `native/SeekerDive/build.sh --install` (macOS 13+; the build is signed ad hoc — not
+notarized, which needs a Developer ID). Started by SEEKER it shares the terminal's Screen Recording and
+Accessibility permissions; opened on its own it asks for its own. Its menu bar's **Start Dive** runs
+`seeker dive-host`, a dive with no terminal at all, once `seeker dive` has run once. The protocol between the two
+is `protocol/dive-ipc-v1.md`.
+
 ## Install
 
 Needs Node ≥ 22. For local use, also Ollama and a model that supports tool calling.
@@ -1190,6 +1205,12 @@ plain Node.
 | `src/dive-voice.mjs` | `/dive voice`: replies read aloud (`say` or Azure), the Mac's microphone recorded until you pause, "stop" heard |
 | `src/dive-overlay.mjs` | A dive's hotkey (heard in any app: stops the step, brings SEEKER back) and the strip at the top of the screen |
 | `src/dive/telemetry.mjs` | A dive's stage timings (monotonic), P50/P95, and the text-only record saved per dive |
+| `src/dive/engine.mjs` | `diveEngine`: legacy, native or auto, chosen once per dive; never switched mid-dive |
+| `src/dive/native-client.mjs` | The local socket to the Seeker Dive app (protocol/dive-ipc-v1.md): token handshake, requests, events |
+| `src/dive/native-desktop.mjs` | The native engine: the same Desktop checks over the app's frames, AX cache, input and waits |
+| `src/dive/native-bridge.mjs` | The app as the dive's face: status, approval cards, Stop/Pause/takeover, steering |
+| `src/dive/host.mjs` | `seeker dive-host`: a dive with no terminal, started from the app's menu bar |
+| `native/SeekerDive/` | The Seeker Dive companion app (Swift): ScreenCaptureKit, AX, CGEvent, on-device speech, panel, inspector |
 | `src/speech.mjs` | cloud voices for talk mode: a piece of a reply spoken by Azure AI Speech with the key kept on the Mac |
 | `src/transfer.mjs` | whole files between the phone and the Mac: encrypted pieces through the relay, the inbox, the files an answer offers for download and what their cards show (a video's length, when it changed) |
 | `src/mascot.mjs` | the robot and the wordmark in the header, and the robot and person by each message, drawn as pixels, with their animation |
