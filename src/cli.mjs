@@ -178,6 +178,13 @@ export async function main(argv) {
     await runHost(argv.slice(1));
     process.exit(0);
   }
+  // The Seeker Dive app's Model picker (src/dive/models.mjs): one JSON line of the models it may offer.
+  if (argv[0] === 'dive-models') {
+    const { listDiveModels } = await import('./dive/models.mjs');
+    // Exit only once the line is out: the app reads it through a pipe, where an early exit cuts it short.
+    process.stdout.write(`${JSON.stringify(await listDiveModels(loadConfig()))}\n`, () => process.exit(0));
+    return;
+  }
   let opts;
   try {
     opts = parseArgs(argv);

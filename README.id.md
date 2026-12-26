@@ -728,7 +728,9 @@ sendiri langsung menjeda input di dalam aplikasi; tidak ada yang direncanakan se
 ditukar di tengah dive. Build dan pasang dengan `native/SeekerDive/build.sh --install` (macOS 13+; build-nya
 ditandatangani ad hoc — belum dinotarisasi, yang butuh Developer ID). Dijalankan oleh SEEKER, ia memakai izin Screen
 Recording dan Accessibility terminal; dibuka sendiri, ia meminta izinnya sendiri. **Start Dive** di menu bar-nya
-menjalankan `seeker dive-host`, dive tanpa terminal sama sekali, setelah `seeker dive` pernah dijalankan sekali.
+menjalankan `seeker dive-host`, dive tanpa terminal sama sekali, setelah `seeker dive` pernah dijalankan sekali; menu
+**Model**-nya memilih model untuk dive yang dimulai dari sana (provider yang sudah kamu siapkan, dari
+`seeker dive-models`), tanpa mengubah setelan SEEKER sendiri.
 Protokol di antara keduanya ada di `protocol/dive-ipc-v1.md`.
 
 **Suara di aplikasi, steer, dan profil.** Di engine native, dive yang mendengar memakai pengenalan suara on-device
@@ -1238,6 +1240,7 @@ rantainya.
 | `src/dive/native-desktop.mjs` | Engine native: pemeriksaan Desktop yang sama di atas frame, cache AX, input dan wait aplikasinya |
 | `src/dive/native-bridge.mjs` | Aplikasi sebagai wajah dive: status, kartu persetujuan, Stop/Pause/takeover, steer, suara on-device |
 | `src/dive/host.mjs` | `seeker dive-host`: dive tanpa terminal, dimulai dari menu bar aplikasi |
+| `src/dive/models.mjs` | `seeker dive-models`: model yang ditawarkan menu Model aplikasi, dan pilihan `--model`-nya |
 | `src/dive/session.mjs` · `router.mjs` · `capabilities.mjs` | Status tugas dan revisi intent · ke mana instruksi pergi · kemampuan nyata tiap provider |
 | `src/dive/recipes.mjs` · `memory.mjs` · `audit.mjs` · `apps.mjs` | Resep yang ditinjau · preferensi tersimpan · dive yang lalu dan pemutus diveModel · shortcut aplikasi |
 | `native/SeekerDive/` | Aplikasi pendamping Seeker Dive (Swift): ScreenCaptureKit, AX, CGEvent, suara on-device, panel, inspector |

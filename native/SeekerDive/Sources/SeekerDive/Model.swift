@@ -80,6 +80,14 @@ struct ConfigInfo: Equatable {
     var local = false
 }
 
+/// One provider's models in the Model menu, from `seeker dive-models` (src/dive/models.mjs).
+struct ModelGroup: Equatable, Identifiable {
+    var id: String
+    var label: String
+    var local: Bool
+    var models: [String]
+}
+
 struct ApprovalInfo: Equatable, Identifiable {
     var id: String
     var title: String
@@ -115,6 +123,14 @@ final class AppModel: ObservableObject {
     @Published var notice: String?
     @Published var composerText = ""
     @Published var reduceMotion = UserDefaults.standard.bool(forKey: "reduceMotion")
+    /// The Model menu: what SEEKER offers, its own default, and the pick ("provider:model", "" for the default).
+    /// The pick is passed to `seeker dive-host --model` for dives started here; SEEKER's settings are not changed.
+    @Published var modelGroups: [ModelGroup] = []
+    @Published var modelDefault = ""
+    @Published var modelsLoading = false
+    @Published var pickedModel = UserDefaults.standard.string(forKey: "pickedModel") ?? "" {
+        didSet { UserDefaults.standard.set(pickedModel, forKey: "pickedModel") }
+    }
 
     private var metricIndex = 0
 

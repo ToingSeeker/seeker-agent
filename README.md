@@ -329,7 +329,9 @@ or Resume raises the intent revision). If the app goes away the dive stops; it n
 Build and install with `native/SeekerDive/build.sh --install` (macOS 13+; the build is signed ad hoc — not
 notarized, which needs a Developer ID). Started by SEEKER it shares the terminal's Screen Recording and
 Accessibility permissions; opened on its own it asks for its own. Its menu bar's **Start Dive** runs
-`seeker dive-host`, a dive with no terminal at all, once `seeker dive` has run once. The protocol between the two
+`seeker dive-host`, a dive with no terminal at all, once `seeker dive` has run once; its **Model** menu picks the
+model for dives started there (the providers you have set up, from `seeker dive-models`), without changing SEEKER's
+own setting. The protocol between the two
 is `protocol/dive-ipc-v1.md`.
 
 **Voice in the app, steering and profiles.** On the native engine a listening dive hears through the app's
@@ -1235,6 +1237,7 @@ plain Node.
 | `src/dive/native-desktop.mjs` | The native engine: the same Desktop checks over the app's frames, AX cache, input and waits |
 | `src/dive/native-bridge.mjs` | The app as the dive's face: status, approval cards, Stop/Pause/takeover, steering, on-device speech |
 | `src/dive/host.mjs` | `seeker dive-host`: a dive with no terminal, started from the app's menu bar |
+| `src/dive/models.mjs` | `seeker dive-models`: the models the app's Model menu offers, and its `--model` pick |
 | `src/dive/session.mjs` · `router.mjs` · `capabilities.mjs` | Task states and intent revisions · where an instruction goes · what each provider can really do |
 | `src/dive/recipes.mjs` · `memory.mjs` · `audit.mjs` · `apps.mjs` | Reviewed recipes · saved preferences · past dives and the diveModel breaker · app shortcuts |
 | `native/SeekerDive/` | The Seeker Dive companion app (Swift): ScreenCaptureKit, AX, CGEvent, on-device speech, panel, inspector |

@@ -134,5 +134,10 @@ an `AXSecureTextField`.
 
 When the menu bar's Start Dive is pressed and no client is connected, the companion runs the command in
 `~/.seeker/dive/companion.json` (`{"command": ["/path/to/node", "/path/to/seeker.mjs"]}`, written by SEEKER each
-time it attaches) with the arguments `dive-host --task <text> --mode <mode>`. That headless runtime connects back
-as the client. Without the file, the popover says to run `seeker dive` once.
+time it attaches) with the arguments `dive-host --task <text> --mode <mode>`, plus `--model <provider>:<model>` when
+a model is picked in the popover's Model menu (that dive only; SEEKER's settings are not changed). That headless
+runtime connects back as the client. Without the file, the popover says to run `seeker dive` once.
+
+The Model menu is filled by running the same command with `dive-models`, which prints one JSON line:
+`{"current": "<provider>:<model>", "providers": [{"id", "label", "local", "models": ["<name>"]}]}` — every provider
+that answers without a question (a running local server, a cloud provider with a key, the Claude Code login).

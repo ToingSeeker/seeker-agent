@@ -33,6 +33,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             popover.performClose(nil)
         } else if let b = item.button {
             companion.model.displays = DisplayInfo.all()
+            companion.refreshModels()
             popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
@@ -109,17 +110,36 @@ struct PopoverView: View {
                 .background(RoundedRectangle(cornerRadius: Theme.controlRadius).fill(Theme.elevated))
             }
             section("Model") {
-                HStack {
-                    Text(model.config.model.isEmpty ? (model.status.model.isEmpty ? "Set in SEEKER" : model.status.model) : model.config.model)
-                        .foregroundColor(Theme.text)
-                    Spacer()
-                    if !model.config.provider.isEmpty { Text(model.config.provider).foregroundColor(Theme.secondary) }
+                if model.sessionActive {
+                    // A running dive keeps its model; the pick applies to the next one started here.
+                    modelRow(runningModel, model.config.provider, chevron: false)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Model: \(runningModel)")
+                } else {
+                    Menu {
+                        Button { model.pickedModel = "" } label: {
+                            checked(model.modelDefault.isEmpty ? "SEEKER's model" : "SEEKER's model (\(model.modelDefault))", model.pickedModel.isEmpty)
+                        }
+                        ForEach(model.modelGroups) { g in
+                            Menu(g.local ? "\(g.label) · local" : g.label) {
+                                ForEach(g.models, id: \.self) { name in
+                                    let ref = "\(g.id):\(name)"
+                                    Button { model.pickedModel = ref } label: {
+                                        checked(name, model.pickedModel == ref)
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button(model.modelsLoading ? "Loading models…" : "Refresh list") { companion.refreshModels(force: true) }
+                            .disabled(model.modelsLoading)
+                    } label: {
+                        modelRow(pickedTitle.0, pickedTitle.1, chevron: true)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .accessibilityLabel("Model for the next dive: \(pickedTitle.0)")
                 }
-                .font(.system(size: 13))
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: Theme.controlRadius).fill(Theme.elevated))
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Model: \(model.config.model.isEmpty ? "set in SEEKER" : model.config.model)")
             }
             Divider().background(Theme.stroke)
             VStack(alignment: .leading, spacing: 2) {
@@ -133,6 +153,37 @@ struct PopoverView: View {
         .frame(width: 300)
         .background(Theme.base)
         .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder private func checked(_ title: String, _ on: Bool) -> some View {
+        if on { Label(title, systemImage: "checkmark") } else { Text(title) }
+    }
+
+    private var runningModel: String {
+        model.config.model.isEmpty ? (model.status.model.isEmpty ? "Set in SEEKER" : model.status.model) : model.config.model
+    }
+
+    /// (model, provider) shown for the pick; SEEKER's own default when nothing is picked.
+    private var pickedTitle: (String, String) {
+        let ref = model.pickedModel.isEmpty ? model.modelDefault : model.pickedModel
+        guard let i = ref.firstIndex(of: ":") else { return ("SEEKER's model", "") }
+        let provider = String(ref[..<i])
+        let label = model.modelGroups.first { $0.id == provider }?.label ?? provider
+        return (String(ref[ref.index(after: i)...]), model.pickedModel.isEmpty ? "\(label) · default" : label)
+    }
+
+    private func modelRow(_ name: String, _ provider: String, chevron: Bool) -> some View {
+        HStack {
+            Text(name).foregroundColor(Theme.text).lineLimit(1)
+            Spacer()
+            if !provider.isEmpty { Text(provider).foregroundColor(Theme.secondary).lineLimit(1) }
+            if chevron { Image(systemName: "chevron.up.chevron.down").foregroundColor(Theme.secondary).font(.system(size: 10)) }
+        }
+        .font(.system(size: 13))
+        .padding(8)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: Theme.controlRadius).fill(Theme.elevated))
+        .contentShape(Rectangle())
     }
 
     private var statusLine: String {
