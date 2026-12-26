@@ -233,13 +233,29 @@ struct OnboardingView: View {
                   systemImage: "icloud.and.arrow.up")
                 .font(.system(size: 12)).foregroundColor(Theme.cyan)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("After granting Screen Recording or Accessibility, macOS may ask you to quit and reopen Seeker Dive.")
-                .font(.system(size: 11)).foregroundColor(Theme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 12) {
+                Text("After granting Screen Recording, macOS only applies it once Seeker Dive is reopened.")
+                    .font(.system(size: 11)).foregroundColor(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                if !model.permissions.screen {
+                    Button("Reopen Seeker Dive") { Permissions.relaunch() }
+                        .buttonStyle(AmberButtonStyle(prominent: false))
+                        .accessibilityHint("Quits and opens Seeker Dive again so a new permission takes effect")
+                }
+            }
         }
         .padding(22)
         .frame(width: 520)
         .background(Theme.base)
+        // Re-read while the window is open: the grants are switched in System Settings, outside this app.
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    private func refresh() {
+        let now = PermissionState.current()
+        if now != model.permissions { model.permissions = now }
     }
 
     private func perm(_ name: String, _ why: String, granted: Bool, kind: String) -> some View {
