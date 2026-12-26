@@ -342,6 +342,18 @@ adapters (OpenAI Realtime, Gemini Live) are not wired yet. `diveProfile` picks t
 `$1`) stops a dive that costs more and refuses its further actions. Saying or typing `code: <task>` in a dive ends
 it and hands the task to the coding side.
 
+**Recipes, preferences, audit.** `/dive recipe draft` shows the steps of this dive as a recipe to review and
+`/dive recipe save <name>` keeps it (`~/.seeker/dive/recipes/`); `/dive recipe run <name> text1=…` runs it in a
+drive dive. Recipes hold keys, typing, opening and clicks by a control's label — never old coordinates — and typed
+text becomes a parameter unless you add `--keep-text`; every step is checked again at each run, and the first
+refusal or doubt (no control, or two, with that label) stops it. `/dive prefer <text>` saves a preference sent with
+every dive (`/dive prefs`, `/dive forget`); one that looks like a key, password or card number is refused. `/dive
+audit` lists past dives, `/dive export` writes their records to a file. A `diveModel` whose last three dives ended
+in an error is skipped until it does better. `/dive display <id>` points a native dive at another display.
+`/dive remote off|monitor|approve` sets what a linked phone may do in this dive: by default it sees no screenshots
+and approves no screen action; `monitor` shows screenshot previews; `approve` also lets it approve actions that
+carry no warning. Anything that sends, deletes or pays is approved at the Mac. A phone cannot run `/dive` at all.
+
 ## Install
 
 Needs Node ≥ 22. For local use, also Ollama and a model that supports tool calling.
@@ -1222,6 +1234,7 @@ plain Node.
 | `src/dive/native-bridge.mjs` | The app as the dive's face: status, approval cards, Stop/Pause/takeover, steering, on-device speech |
 | `src/dive/host.mjs` | `seeker dive-host`: a dive with no terminal, started from the app's menu bar |
 | `src/dive/session.mjs` · `router.mjs` · `capabilities.mjs` | Task states and intent revisions · where an instruction goes · what each provider can really do |
+| `src/dive/recipes.mjs` · `memory.mjs` · `audit.mjs` · `apps.mjs` | Reviewed recipes · saved preferences · past dives and the diveModel breaker · app shortcuts |
 | `native/SeekerDive/` | The Seeker Dive companion app (Swift): ScreenCaptureKit, AX, CGEvent, on-device speech, panel, inspector |
 | `src/speech.mjs` | cloud voices for talk mode: a piece of a reply spoken by Azure AI Speech with the key kept on the Mac |
 | `src/transfer.mjs` | whole files between the phone and the Mac: encrypted pieces through the relay, the inbox, the files an answer offers for download and what their cards show (a video's length, when it changed) |

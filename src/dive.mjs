@@ -11,6 +11,7 @@ import path from 'node:path';
 import { parseBudget } from './budget.mjs';
 import { HOME_DIR } from './config.mjs';
 import { finishTelemetry, startTelemetry, telemetry } from './dive/telemetry.mjs';
+import { circuitOpen, readRecords } from './dive/audit.mjs';
 
 export const DIVE_MODES = ['dry-run', 'guide', 'drive'];
 const MODE_WORDS = { 'dry-run': 'dry-run', dryrun: 'dry-run', dry: 'dry-run', plan: 'dry-run', guide: 'guide', drive: 'drive', do: 'drive' };
@@ -22,6 +23,10 @@ export const DIVE_HELP = [
   '  /dive drive <task>      do it with the mouse and keyboard, each action asked about',
   '  /dive voice on|speak|listen|off   read replies aloud and/or listen on the mic; say "stop" to end',
   '  /dive status            how long each stage of the dive\'s steps takes (capture, controls, model…)',
+  '  /dive recipe draft|save <name>|run <name> [k=v]   reuse reviewed steps · /dive recipes',
+  '  /dive prefer <text> · /dive prefs · /dive forget <n|all>   preferences sent with every dive',
+  '  /dive audit · /dive export   past dives (timings and outcomes only) · /dive display <id|main>',
+  '  /dive remote off|monitor|approve   what a linked phone may see and approve in this dive (default off)',
   '  /dive off               end the dive     ·   Esc stops the current step (diveHotkey, ctrl+option+d, from any app)',
 ].join('\n');
 
@@ -133,11 +138,26 @@ export const actionsIn = (args = {}) => (Array.isArray(args?.steps) && args.step
 export const describeDive = (dive) =>
   `${dive.mode}${dive.mode === 'drive' ? `, at most ${dive.maxSteps} actions per message` : ''}${dive.voice?.speak || dive.voice?.listen ? `; voice: ${describeVoice(dive.voice)}` : ''}`;
 
+/**
+ * Whether a phone may answer this question in a dive (/dive remote, V4-07): never for a screen action unless the
+ * dive allows approving, and never one with a warning (it sends, deletes, pays…) — that one is the Mac's.
+ */
+export function phoneMayApprove(dive, { tool, warning } = {}) {
+  if (!dive) return true;
+  if (!['control', 'screen'].includes(tool?.risk)) return true;
+  return dive.remote === 'approve' && !warning;
+}
+
+/** Whether a linked phone is shown the dive's screenshots (/dive remote monitor or approve). */
+export const phoneSeesScreen = (dive) => !dive || ['monitor', 'approve'].includes(dive.remote);
+
 /** Where each dive's record of timings goes (text only, see src/dive/telemetry.mjs), under SEEKER's home. */
 export const metricsFile = (home) => path.join(home, 'dive', 'metrics.jsonl');
 
 /** A dive begins: its timings start (src/dive/telemetry.mjs). */
 export function beginDive(dive, { config = {}, agent = null } = {}) {
+  // A diveModel whose last dives all failed is skipped for this one (src/dive/audit.mjs, V4-03).
+  if (config.diveModel && circuitOpen(readRecords(metricsFile(HOME_DIR)), String(config.diveModel))) dive.skipDiveModel = `diveModel ${config.diveModel} failed its last 3 dives, so this one runs on the conversation's model`;
   // The spend cap counts from here (src/agent.mjs #checkDiveCap).
   const cap = parseBudget(config.diveSpendCap ?? '');
   if (cap) {

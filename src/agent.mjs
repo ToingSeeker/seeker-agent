@@ -4,6 +4,9 @@ import { MAX_HELPERS, TOOLS, ToolError, clip, toolSpecs, validateArgs } from './
 import { DESKTOP_TOOLS, desktop, desktopEnabled } from './desktop.mjs';
 import { diveNote, diveSystem, recentTurns } from './dive.mjs';
 import { telemetry } from './dive/telemetry.mjs';
+import { prefsNote } from './dive/memory.mjs';
+import { appHint } from './dive/apps.mjs';
+import { HOME_DIR } from './config.mjs';
 import path from 'node:path';
 import { describeExternal } from './external-tools.mjs';
 import { SubdirectoryHints } from './context-files.mjs';
@@ -227,6 +230,8 @@ export class Agent {
     // A long or multi-step task (src/dive/router.mjs) is planned by the conversation's own model, unless the
     // profile is fast.
     if (this.diveRoute === 'planner' && profile !== 'fast') return;
+    // Its last dives all ended in an error (src/dive/audit.mjs circuitOpen): skipped until it does better.
+    if (this.permissions.dive.skipDiveModel) return;
     const target = await this.#helperTarget(wanted, { what: 'diveModel' });
     if (target.model === this.model && target.provider.id === this.provider.id) return;
     // The local profile never sends a dive's screen to a cloud model, not even as a fallback (V3-09).
@@ -1423,7 +1428,9 @@ export class Agent {
     // A dive (src/dive.mjs): what its mode allows, and a fresh count of screen actions for this message.
     if (this.permissions?.dive && !this.review && !this.parent) {
       this.permissions.dive.actions = 0;
-      message.content += `\n\n${diveNote(this.permissions.dive)}`;
+      // The user's saved dive preferences go with it (src/dive/memory.mjs, only ever saved on their request).
+      const prefs = prefsNote(HOME_DIR);
+      message.content += `\n\n${diveNote(this.permissions.dive)}${prefs ? `\n${prefs}` : ''}`;
     }
     if (!this.review && !this.parent) {
       const dragged = draggedFilesIn(userText, this.cwd);
@@ -1537,7 +1544,9 @@ export class Agent {
       return;
     }
     message.images = [...(message.images ?? []), ...result.images];
-    message.content += `\n\n[The screen as this message was sent (screen_look, taken by SEEKER; the picture is attached). Act on it: no need to look again before your first action.\n${result.content}]`;
+    // The front app's documented shortcuts, when SEEKER knows the app (src/dive/apps.mjs).
+    const hint = appHint(desktop().last?.app);
+    message.content += `\n\n[The screen as this message was sent (screen_look, taken by SEEKER; the picture is attached). Act on it: no need to look again before your first action.\n${result.content}]${hint ? `\n[${hint}]` : ''}`;
   }
 
   /**

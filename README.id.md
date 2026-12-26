@@ -741,6 +741,19 @@ per instruksi: `balanced` (tugas panjang atau bertahap di model percakapanmu, la
 `diveSpendCap` (`500k` token atau `$1`) menghentikan dive yang biayanya lewat batas dan menolak aksi berikutnya.
 Mengucapkan atau mengetik `code: <tugas>` di dalam dive mengakhirinya dan menyerahkan tugas itu ke sisi coding.
 
+**Resep, preferensi, audit.** `/dive recipe draft` menampilkan langkah dive ini sebagai resep untuk ditinjau, dan
+`/dive recipe save <nama>` menyimpannya (`~/.seeker/dive/recipes/`); `/dive recipe run <nama> text1=…` menjalankannya
+di dive drive. Resep berisi tombol, ketikan, membuka aplikasi, dan klik berdasarkan label kontrol — tidak pernah
+koordinat lama — dan teks yang diketik menjadi parameter kecuali kamu menambahkan `--keep-text`; setiap langkah
+diperiksa ulang di setiap jalan, dan penolakan atau keraguan pertama (tidak ada kontrol, atau ada dua, dengan label
+itu) menghentikannya. `/dive prefer <teks>` menyimpan preferensi yang ikut di setiap dive (`/dive prefs`, `/dive
+forget`); yang terlihat seperti key, password, atau nomor kartu ditolak. `/dive audit` menampilkan dive yang lalu,
+`/dive export` menulis catatannya ke file. `diveModel` yang tiga dive terakhirnya berakhir error dilewati sampai
+membaik. `/dive display <id>` mengarahkan dive native ke layar lain. `/dive remote off|monitor|approve` mengatur apa
+yang boleh dilakukan ponsel yang tersambung di dive ini: bawaannya tidak melihat screenshot dan tidak menyetujui aksi
+layar; `monitor` menampilkan pratinjau screenshot; `approve` juga boleh menyetujui aksi tanpa peringatan. Apa pun
+yang mengirim, menghapus, atau membayar disetujui di Mac. Ponsel sama sekali tidak bisa menjalankan `/dive`.
+
 ## Pasang
 
 Butuh Node ≥ 22 dan Ollama dengan model yang mendukung tool calling.
@@ -1222,6 +1235,7 @@ rantainya.
 | `src/dive/native-bridge.mjs` | Aplikasi sebagai wajah dive: status, kartu persetujuan, Stop/Pause/takeover, steer, suara on-device |
 | `src/dive/host.mjs` | `seeker dive-host`: dive tanpa terminal, dimulai dari menu bar aplikasi |
 | `src/dive/session.mjs` · `router.mjs` · `capabilities.mjs` | Status tugas dan revisi intent · ke mana instruksi pergi · kemampuan nyata tiap provider |
+| `src/dive/recipes.mjs` · `memory.mjs` · `audit.mjs` · `apps.mjs` | Resep yang ditinjau · preferensi tersimpan · dive yang lalu dan pemutus diveModel · shortcut aplikasi |
 | `native/SeekerDive/` | Aplikasi pendamping Seeker Dive (Swift): ScreenCaptureKit, AX, CGEvent, suara on-device, panel, inspector |
 | `src/images.mjs` | gambar dalam percakapan: mencari file yang disebut di pesan, memuatnya, clipboard, pratinjau dan gambar utuh untuk HP, gambar Quick Look di kartu file |
 | `src/transfer.mjs` | file utuh antara HP dan Mac: potongan terenkripsi lewat relay, folder kiriman, dan file yang ditawarkan jawaban untuk didownload beserta isi kartunya (durasi video, waktu terakhir diubah) |

@@ -65,3 +65,12 @@ barge-in, early reversible actions and steering (`native-bridge.mjs`); tests in 
 Not done: full-duplex provider adapters (OpenAI Realtime, Gemini Live, Responses WebSocket). This machine has no
 key for them, so nothing could be verified; every dive is labelled Turn-based. The V3 release gate ("continuous
 interaction with at least one real-time provider") is therefore **not met**.
+
+## V4 — adaptive and remote
+
+Built: recipes (`recipes.mjs`), app hints (`apps.mjs`), preferences (`memory.mjs`), audit, export and the diveModel
+breaker (`audit.mjs`), display choice for native dives, per-dive phone scope (`/dive remote`); tests in
+`test/dive-adaptive.test.mjs`.
+
+Not done: remote input (Drive from the phone) — deliberately not built; adaptive A/B routing beyond the breaker;
+cross-display planning (one display per dive).
