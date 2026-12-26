@@ -263,7 +263,9 @@ while the screenshot is being taken.
 and the last 3 messages, without skills, memory or project instructions — about a quarter of the full request.
 `diveModel` runs a dive's messages on another model, such as a small fast one that can see images
 (`claude-haiku-5-5`, or `provider:model`); the conversation's own model comes back when the message ends, and a
-model that cannot see or call tools is not switched to.
+model that cannot see or call tools is not switched to. `node bench/dive-speed.mjs` measures a dive offline,
+with a scripted model and a fake screen: SEEKER's own share of a step is a few milliseconds; reading the front
+window's controls through Accessibility is by far the longest part.
 
 Dive works with the Claude Code engine too: the screen tools are lent to it through SEEKER's own tool server
 and pass the same checks (there the model takes the first look itself). `/dive` is not available from the phone.

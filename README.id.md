@@ -664,7 +664,9 @@ pemeriksaan yang sama (di sana model sendiri yang melihat layar pertama kali). `
 dan 3 pesan terakhir, tanpa skill, memory, atau instruksi proyek — kira-kira seperempat permintaan penuh.
 `diveModel` menjalankan pesan dive di model lain, misalnya model kecil yang cepat dan bisa melihat gambar
 (`claude-haiku-5-5`, atau `provider:model`); model percakapan kembali dipakai begitu pesan selesai, dan model yang
-tidak bisa melihat atau memanggil tool tidak dipakai.
+tidak bisa melihat atau memanggil tool tidak dipakai. `node bench/dive-speed.mjs` mengukur dive secara offline,
+dengan model berskrip dan layar palsu: bagian SEEKER sendiri per langkah cuma beberapa milidetik; membaca kontrol
+jendela depan lewat Accessibility adalah bagian yang paling lama.
 
 **Dive dengan suara.** `/dive voice on` membuat dive bisa dijalankan tanpa tangan di Mac: balasan dibacakan sambil
 ditulis, kalimat demi kalimat, jadi kamu mendengar apa yang akan dikerjakan SEEKER selagi ia bekerja; setelah
