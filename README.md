@@ -258,7 +258,8 @@ guide every action but pointing, whatever the approval mode. In drive one messag
 Dive works with the Claude Code engine too: the screen tools are lent to it through SEEKER's own tool server
 and pass the same checks. `/dive` is not available from the phone.
 
-**Dive by voice.** `/dive voice on` makes the dive hands-free on the Mac: each reply is read aloud, then SEEKER
+**Dive by voice.** `/dive voice on` makes the dive hands-free on the Mac: the reply is read aloud as it is
+written, a sentence at a time, so you hear what SEEKER is about to do while it works; once it is done SEEKER
 listens on the Mac's microphone, and once you pause what you said is sent as the next message. `speak` only
 reads aloud, `listen` only listens, `off` stops both; `diveVoice` in `/config` gives every dive one of these.
 Typing anything in the message box stops the voice and the listening at once; after "Nothing heard", Enter on

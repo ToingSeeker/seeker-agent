@@ -657,8 +657,9 @@ aksi kecuali menunjuk, apa pun mode persetujuannya. Di drive satu pesan boleh me
 yang sama lagi. Dive juga jalan dengan engine Claude Code: tool layar dipinjamkan lewat server tool SEEKER
 sendiri dan melewati pemeriksaan yang sama. `/dive` tidak tersedia dari HP.
 
-**Dive dengan suara.** `/dive voice on` membuat dive bisa dijalankan tanpa tangan di Mac: tiap balasan dibacakan,
-lalu SEEKER mendengarkan lewat mikrofon Mac, dan begitu kamu jeda, ucapanmu dikirim sebagai pesan berikutnya.
+**Dive dengan suara.** `/dive voice on` membuat dive bisa dijalankan tanpa tangan di Mac: balasan dibacakan sambil
+ditulis, kalimat demi kalimat, jadi kamu mendengar apa yang akan dikerjakan SEEKER selagi ia bekerja; setelah
+selesai SEEKER mendengarkan lewat mikrofon Mac, dan begitu kamu jeda, ucapanmu dikirim sebagai pesan berikutnya.
 `speak` cuma membacakan, `listen` cuma mendengarkan, `off` mematikan keduanya; `diveVoice` di `/config` memberi
 setiap dive salah satunya. Mengetik apa pun di kotak pesan langsung menghentikan suara dan pendengaran; setelah
 "Nothing heard", Enter di baris kosong mendengarkan lagi. Mengucapkan "stop" saja (atau "berhenti", "selesai")

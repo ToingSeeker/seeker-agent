@@ -497,6 +497,7 @@ export async function main(argv) {
       // Pressed in any app: the step in progress stops (and a question open in the terminal is answered no),
       // or the voice reading a reply aloud goes quiet. The helper has already brought the terminal forward.
       onHotkey: () => {
+        narrator?.stop();
         if (agent.busy) {
           mirror.stop();
           term.cancelWait();
@@ -507,8 +508,14 @@ export async function main(argv) {
     });
     diveOverlay.start({ hotkey: config.diveHotkey ?? DEFAULT_HOTKEY, overlay: config.diveOverlay !== false });
   };
+  // A dive with a voice reads the reply aloud as it is written (src/dive-voice.mjs Narrator), so each step is
+  // heard while SEEKER works. Loaded when the first dive with a voice starts.
+  let narrator = null;
+  const narrating = () => (permissions.dive?.voice?.speak && process.platform === 'darwin' ? narrator : null);
   const overlayTap = {
+    answerStream: () => ({ push: (text) => narrating()?.push(text), flush: () => narrating()?.pause() }),
     toolStart: (doing, _done, summary) => {
+      narrating()?.pause();
       diveStep = `${doing}${summary ? ` · ${summary}` : ''}`;
       diveShow(diveStep);
     },
@@ -704,9 +711,23 @@ export async function main(argv) {
 
   // Runs the turn and saves the conversation, keeping the phone's copy in step.
   // `typed` is set for what the user wrote themself: only that text has its @ references expanded.
-  const turn = (text, { images = [], typed = false } = {}) => {
+  const turn = async (text, { images = [], typed = false } = {}) => {
     syncDive(); // a /dive just started, or its settings changed
-    return mirror.run(text, images, { references: typed });
+    if (permissions.dive?.voice?.speak && process.platform === 'darwin' && !narrator) {
+      const { Narrator } = await import('./dive-voice.mjs');
+      narrator = new Narrator({
+        config,
+        onError: (err) => {
+          if (permissions.dive) permissions.dive.voice.speak = false;
+          narrator = null; // a new one is made if the voice is switched on again
+          ui.warn(`  Reading aloud is off for this dive: ${err.message}`);
+        },
+      });
+    }
+    narrator?.reset();
+    const result = await mirror.run(text, images, { references: typed });
+    if (agent.interrupted) narrator?.stop(); // Esc: the voice stops with the step
+    return result;
   };
 
   // From the phone. A picture by itself goes into the message being typed here, as a path, the way
@@ -826,7 +847,7 @@ export async function main(argv) {
     const dive = permissions.dive;
     if (!dive?.voice?.speak && !dive?.voice?.listen) return null;
     const { voiceRound } = await import('./dive-voice.mjs');
-    const round = voiceRound({ dive, reply: lastReply(), spoken: spokenReply, config, term, ui, isCurrent: () => permissions.dive === dive });
+    const round = voiceRound({ dive, reply: lastReply(), spoken: spokenReply, narrator, config, term, ui, isCurrent: () => permissions.dive === dive });
     spokenReply = round.spoken;
     return round.controller;
   };
