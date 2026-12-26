@@ -15,11 +15,22 @@ if arguments.contains("--selftest") {
     exit(0)
 }
 
+if let i = arguments.firstIndex(of: "--write-iconset"), i + 1 < arguments.count {
+    do {
+        try Robot.writeIconset(to: URL(fileURLWithPath: arguments[i + 1]))
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("Could not write the iconset: \(error)\n".utf8))
+        exit(1)
+    }
+}
+
 if arguments.contains("--help") || arguments.contains("-h") {
     print("""
     Seeker Dive \(companionVersion) — the macOS companion for SEEKER's Dive.
       --selftest   print capabilities, permissions and displays as one JSON line, then exit
       --fixture    also open the "Dive Fixture" test window
+      --write-iconset <dir>   write the app icon PNGs into <dir> (used by build.sh), then exit
     """)
     exit(0)
 }

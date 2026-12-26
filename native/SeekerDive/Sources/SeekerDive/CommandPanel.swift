@@ -31,10 +31,16 @@ final class CommandPanelController {
         panel.hasShadow = true
         panel.title = "Seeker Dive"
         panel.setAccessibilityLabel("Seeker Dive command center")
-        let host = NSHostingView(rootView: CommandCenterView(companion: companion).environmentObject(companion.model))
-        host.translatesAutoresizingMaskIntoConstraints = false
-        panel.contentView = host
-        if #available(macOS 13.0, *) { host.sizingOptions = [.preferredContentSize] }
+        // A hosting *controller*, so the window follows the SwiftUI content's size as rows appear (transcript,
+        // notice, paused banner). `.preferredContentSize` on a bare NSHostingView has no controller to update,
+        // which left the window at its first height and clipped the header and footer.
+        let host = NSHostingController(rootView: CommandCenterView(companion: companion).environmentObject(companion.model))
+        host.sizingOptions = [.preferredContentSize]
+        panel.contentViewController = host
+        if let view = panel.contentView {
+            view.wantsLayer = true
+            view.layer?.backgroundColor = .clear
+        }
         NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self] _ in
             guard let self else { return }
             UserDefaults.standard.set(NSStringFromPoint(self.panel.frame.origin), forKey: Self.frameKey)

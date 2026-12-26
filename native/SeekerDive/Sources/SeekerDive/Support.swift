@@ -101,7 +101,8 @@ enum Robot {
                 guard let col = color(ch) else { continue }
                 cg.setFillColor(col)
                 // A hair of overlap so the pixels don't show seams when scaled.
-                cg.fill(CGRect(x: ox + CGFloat(c) * u, y: oy + CGFloat(r) * u, width: u + 0.3, height: u + 0.3))
+                let seam = max(0.3, u * 0.04)
+                cg.fill(CGRect(x: ox + CGFloat(c) * u, y: oy + CGFloat(r) * u, width: u + seam, height: u + seam))
             }
         }
         // The face: > _ < on the screen (rows 2-3, columns 2-8).
@@ -126,6 +127,43 @@ enum Robot {
         cg.strokePath()
         cg.setFillColor(cursor)
         cg.fill(CGRect(x: ox + 5.05 * u, y: bottom - 0.75 * u, width: 0.9 * u, height: 0.35 * u))
+    }
+
+    /// The app icon as a PNG of `pixels`×`pixels`: the robot on a dark rounded tile, on macOS's icon grid
+    /// (an 824-of-1024 tile with a 185 corner radius, centred).
+    static func appIconPNG(pixels: Int) -> Data? {
+        let s = CGFloat(pixels)
+        guard let cg = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // Draw with a top-left origin, as draw(_:in:) expects.
+        cg.translateBy(x: 0, y: s)
+        cg.scaleBy(x: 1, y: -1)
+        let k = s / 1024
+        let tile = CGRect(x: 100 * k, y: 100 * k, width: 824 * k, height: 824 * k)
+        let shape = CGPath(roundedRect: tile, cornerWidth: 185 * k, cornerHeight: 185 * k, transform: nil)
+        cg.addPath(shape)
+        cg.setFillColor(NSColor(hex: 0x181A1E).cgColor)
+        cg.fillPath()
+        cg.addPath(shape)
+        cg.setStrokeColor(NSColor.white.withAlphaComponent(0.08).cgColor)
+        cg.setLineWidth(max(1, 4 * k))
+        cg.strokePath()
+        draw(cg, in: tile.insetBy(dx: 150 * k, dy: 150 * k))
+        guard let image = cg.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+
+    /// Writes the PNGs `iconutil -c icns` expects into `dir` (an `.iconset` folder).
+    static func writeIconset(to dir: URL) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for base in [16, 32, 128, 256, 512] {
+            for scale in [1, 2] {
+                let name = scale == 1 ? "icon_\(base)x\(base).png" : "icon_\(base)x\(base)@2x.png"
+                guard let png = appIconPNG(pixels: base * scale) else { throw CocoaError(.fileWriteUnknown) }
+                try png.write(to: dir.appendingPathComponent(name))
+            }
+        }
     }
 
     /// The menu bar icon: a template image so it follows the menu bar's appearance.
