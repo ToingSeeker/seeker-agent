@@ -9,7 +9,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 process.env.SEEKER_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-dive-voice-home-'));
-const { hear, isStopCommand, record, silenceEvent, speak, spokenText, voiceRound } = await import('../src/dive-voice.mjs');
+const { Narrator, hear, isStopCommand, record, silenceEvent, speak, spokenText, voiceRound } = await import('../src/dive-voice.mjs');
 const { describeDive, diveNote, newDive, parseVoice, voiceOf } = await import('../src/dive.mjs');
 const { DEFAULTS, SETTINGS } = await import('../src/config.mjs');
 const { Permissions } = await import('../src/permissions.mjs');
@@ -177,6 +177,7 @@ test('dive voice: settings, the note to the model, and /dive voice', async () =>
   assert.doesNotMatch(diveNote(plain), /read aloud|by voice/);
   const loud = newDive('guide', 30, voiceOf('on'));
   assert.match(diveNote(loud), /read aloud/);
+  assert.match(diveNote(loud), /before each screen action write one short sentence/);
   assert.match(diveNote(loud), /by voice/);
   assert.match(describeDive(loud), /voice: replies read aloud, then it listens/);
 
@@ -273,4 +274,87 @@ test('dive voice: typing stops the round, a dive ended meanwhile is not listened
   await voiceRound({ dive: quietDive, reply: 'x', term, ui: quiet, hearImpl: async () => '' }).done;
   assert.match(quiet.out.join('\n'), /Nothing heard\. Press Enter/);
   assert.equal(quietDive.voice.listen, true, 'silence does not switch listening off');
+});
+
+test('dive voice: the narrator says each sentence as it is written, never code, and once a tool starts says the rest', async () => {
+  const said = [];
+  const narrator = new Narrator({ speakImpl: async (text) => said.push(text) });
+  narrator.push('Aku buka ');
+  narrator.push('Safari dulu. Lalu');
+  await narrator.idle;
+  assert.deepEqual(said, ['Aku buka Safari dulu.'], 'a sentence is said as soon as it ends');
+  narrator.push(' klik tab baru');
+  narrator.pause(); // a tool is about to run
+  await narrator.idle;
+  assert.deepEqual(said, ['Aku buka Safari dulu.', 'Lalu klik tab baru']);
+  narrator.push('Langkahnya:\n1. Klik **Simpan**.\n```js\nconsole.log(');
+  narrator.push('1)\n```\nSelesai. ');
+  narrator.pause();
+  await narrator.idle;
+  assert.deepEqual(said.slice(2), ['Langkahnya:\nKlik Simpan.', 'Selesai.'], 'list numbers stay with their line; code split across pieces is never said');
+  assert.equal(narrator.spoke, true);
+  narrator.reset();
+  assert.equal(narrator.spoke, false, 'a new turn has said nothing yet');
+});
+
+test('dive voice: stopping the narrator cuts it off and drops what waits; a failure quiets it for good', async () => {
+  const said = [];
+  let cut = 0;
+  const speakImpl = (text, _c, { signal }) =>
+    new Promise((resolve) => {
+      said.push(text);
+      signal.addEventListener('abort', () => ((cut += 1), resolve()), { once: true });
+    });
+  const narrator = new Narrator({ speakImpl });
+  for (const piece of ['Satu. ', 'Dua. ', 'Tiga. ']) narrator.push(piece);
+  await new Promise((r) => setImmediate(r));
+  narrator.stop();
+  await narrator.idle;
+  assert.deepEqual(said, ['Satu.'], 'what was waiting is not said');
+  assert.equal(cut, 1, 'the sentence being said was cut off');
+
+  const errors = [];
+  const broken = new Narrator({ speakImpl: async () => { throw new Error('say failed'); }, onError: (err) => errors.push(err.message) });
+  broken.push('Satu. Dua. ');
+  await broken.idle;
+  broken.push('Tiga. ');
+  await broken.idle;
+  assert.deepEqual(errors, ['say failed'], 'told once, then quiet');
+});
+
+test('dive voice: a reply already narrated is not read again; the round waits for it, then listens, and typing silences it', async () => {
+  const steps = [];
+  let release;
+  const narrator = new Narrator({
+    speakImpl: (text, _c, { signal }) =>
+      new Promise((resolve) => {
+        let over = false;
+        const end = () => ((over = true), resolve());
+        steps.push(`narrate ${text}`);
+        release = end;
+        signal.addEventListener('abort', () => over || (steps.push('cut'), end()), { once: true });
+      }),
+  });
+  narrator.push('Sudah kebuka. ');
+  const dive = newDive('drive', 30, voiceOf('on'));
+  const term = fakeTerm();
+  const ui = fakeUi();
+  const round = voiceRound({ dive, reply: 'Sudah kebuka.', narrator, term, ui, speakImpl: async (t) => steps.push(`say ${t}`), hearImpl: async () => (steps.push('listen'), 'lanjut'), pollMs: 5 });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(steps, ['narrate Sudah kebuka.'], 'not listening while the narrator still speaks');
+  release();
+  await round.done;
+  assert.deepEqual(steps, ['narrate Sudah kebuka.', 'listen']);
+  assert.equal(round.spoken, 'Sudah kebuka.');
+
+  steps.length = 0;
+  narrator.reset();
+  narrator.push('Masih jalan. ');
+  const typed = fakeTerm();
+  const second = voiceRound({ dive, reply: 'Masih jalan.', narrator, term: typed, ui, hearImpl: async () => (steps.push('listen'), 'x'), pollMs: 5 });
+  setTimeout(() => (typed.text = 'a'), 15);
+  const keepAlive = setInterval(() => {}, 1000);
+  await second.done;
+  clearInterval(keepAlive);
+  assert.deepEqual(steps, ['narrate Masih jalan.', 'cut'], 'typing cut the narrator off, and nothing was listened for');
 });
