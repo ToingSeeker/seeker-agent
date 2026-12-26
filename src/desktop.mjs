@@ -267,6 +267,7 @@ export class Desktop {
     this.platform = platform;
     this.last = null; // { scale, elements, app }
     this.mouse = null; // where the last action left it, in points
+    this.history = []; // the steps done, with the label of the control a click hit (for a recipe draft, src/dive/recipes.mjs)
   }
 
   async #info(opts = {}) {
@@ -354,7 +355,8 @@ export class Desktop {
       const z = ['x', 'y', 'width', 'height'].map((k) => Number(zoom[k]));
       if (z.some((n) => !Number.isFinite(n)) || z[2] <= 0 || z[3] <= 0) throw new ToolError('"zoom" needs x, y, width and height in the picture\'s pixels.');
       const s = this.last.scale;
-      const part = { x: z[0] / s, y: z[1] / s, w: z[2] / s, h: z[3] / s };
+      const o = this.last.origin ?? { x: 0, y: 0 };
+      const part = { x: z[0] / s + o.x, y: z[1] / s + o.y, w: z[2] / s, h: z[3] / s };
       const { shot } = await this.#capture(reading, part);
       return {
         output: `A closer look at ${z.map(Math.round).join(', ')} (x, y, width, height) of the last picture, enlarged to ${shot.width}x${shot.height}. It is for reading only: actions still take coordinates in the full picture's pixels.\n${UNTRUSTED_NOTE}`,
@@ -368,15 +370,20 @@ export class Desktop {
     // (PRD V3-05): the text says so, and the controls are listed as usual.
     const pictured = shot.unchanged ? [] : [shot.image];
     // Only the main display is in the picture: a control whose middle is on another display cannot be aimed at.
-    const onMain = (p) => p.x >= 0 && p.y >= 0 && p.x < info.screen.w && p.y < info.screen.h;
+    // The display in the picture: the main one, or the one a native dive was given (V4-04), whose top-left corner
+    // may be anywhere in the global space (negative to the left of or above the main display).
+    const origin = { x: Number(info.screen.x) || 0, y: Number(info.screen.y) || 0 };
+    const onMain = (p) => p.x >= origin.x && p.y >= origin.y && p.x < origin.x + info.screen.w && p.y < origin.y + info.screen.h;
     const els = (info.elements ?? []).filter((el) => onMain(middle(el))).map((el, i) => ({ ...el, id: i + 1 }));
-    this.last = { scale, elements: els, app: info.app ?? '', screen: info.screen, at: Date.now(), stale: false, axFailed: Boolean(elements && info.axError), partial: Boolean(info.partial) };
+    this.last = { scale, origin, elements: els, app: info.app ?? '', screen: info.screen, at: Date.now(), stale: false, axFailed: Boolean(elements && info.axError), partial: Boolean(info.partial) };
     const px = (n) => Math.round(n * scale);
+    const pxX = (n) => px(n - origin.x);
+    const pxY = (n) => px(n - origin.y);
     const win = info.window;
     const elsewhere = win && !onMain(middle(win));
     const lines = [
       `Screen: ${shot.width}x${shot.height} pixels (the main display, ${Math.round(info.screen.w)}x${Math.round(info.screen.h)} points${scale < 1 ? `, scaled by ${scale.toFixed(2)}` : ''}). Every x/y you give screen_act is in this picture's pixels.${shot.unchanged ? ' Nothing on screen has changed since the last picture you were sent, so no new one is attached: use that one.' : ''}`,
-      `Front app: ${info.app || 'unknown'}${win?.name ? ` — window "${String(win.name).slice(0, 80)}"` : ''}.${onMain(info.mouse) ? ` Mouse at ${px(info.mouse.x)},${px(info.mouse.y)}.` : ' The mouse is on another display.'}`,
+      `Front app: ${info.app || 'unknown'}${win?.name ? ` — window "${String(win.name).slice(0, 80)}"` : ''}.${onMain(info.mouse) ? ` Mouse at ${pxX(info.mouse.x)},${pxY(info.mouse.y)}.` : ' The mouse is on another display.'}`,
     ];
     if (elsewhere) lines.push('The front window is on another display, which is not in this picture. Work only with what the picture shows; if the task needs that window, ask the user to move it to the main display.');
     if (els.length) {
@@ -384,7 +391,7 @@ export class Desktop {
       for (const el of els) {
         const label = el.secure ? '(password field)' : [el.name && `"${el.name}"`, el.value && el.value !== el.name && `value "${el.value}"`].filter(Boolean).join(' ');
         const m = middle(el);
-        lines.push(`[${el.id}] ${ROLE_NAMES[el.role] ?? String(el.role ?? '?').replace(/^AX/, '').toLowerCase()} ${label} at ${px(m.x)},${px(m.y)} (${px(el.w)}x${px(el.h)})`.replace(/\s+at/, ' at'));
+        lines.push(`[${el.id}] ${ROLE_NAMES[el.role] ?? String(el.role ?? '?').replace(/^AX/, '').toLowerCase()} ${label} at ${pxX(m.x)},${pxY(m.y)} (${px(el.w)}x${px(el.h)})`.replace(/\s+at/, ' at'));
       }
       if (els.length >= MAX_ELEMENTS || info.partial) lines.push('(partial: not every control is listed; the picture shows the rest)');
     } else if (elements && !elsewhere) {
@@ -399,7 +406,8 @@ export class Desktop {
     if (!this.last) return null;
     if (args.element !== undefined && args.element !== null && args.element !== '') return this.last.elements.find((el) => el.id === Number(args.element)) ?? null;
     if (args.x === undefined || args.y === undefined) return null;
-    return elementAt(this.last.elements, { x: Number(args.x) / this.last.scale, y: Number(args.y) / this.last.scale });
+    const o = this.last.origin ?? { x: 0, y: 0 };
+    return elementAt(this.last.elements, { x: Number(args.x) / this.last.scale + o.x, y: Number(args.y) / this.last.scale + o.y });
   }
 
   /** Why this action (or one of its steps) should be asked about whatever the mode, or null (see sensitiveAction). */
@@ -452,7 +460,8 @@ export class Desktop {
     const x = Number(args[`${which}x`]);
     const y = Number(args[`${which}y`]);
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new ToolError(`"${which}x" and "${which}y" (in the picture's pixels) or "element" are required.`);
-    return { x: x / this.last.scale, y: y / this.last.scale };
+    const o = this.last.origin ?? { x: 0, y: 0 };
+    return { x: x / this.last.scale + o.x, y: y / this.last.scale + o.y };
   }
 
   /**
@@ -542,13 +551,14 @@ export class Desktop {
     const kind = String(args.action ?? '');
     let step;
     let said;
+    const label = ['click', 'double_click', 'right_click'].includes(kind) ? (this.target(args)?.name ?? null) : null;
     switch (kind) {
       case 'click':
       case 'double_click':
       case 'right_click': {
         const p = this.#point(args);
         step = { kind: 'click', ...p, clicks: kind === 'double_click' ? 2 : 1, button: kind === 'right_click' ? 'right' : 'left' };
-        said = `${kind.replace('_', ' ')} at ${Math.round(args.x ?? p.x * this.last.scale)},${Math.round(args.y ?? p.y * this.last.scale)}`;
+        said = `${kind.replace('_', ' ')} at ${Math.round(args.x ?? (p.x - (this.last.origin?.x ?? 0)) * this.last.scale)},${Math.round(args.y ?? (p.y - (this.last.origin?.y ?? 0)) * this.last.scale)}`;
         break;
       }
       case 'move': {
@@ -567,7 +577,8 @@ export class Desktop {
         if (!this.last) throw new ToolError('Look at the screen first (screen_look): actions are aimed at what the last picture showed.');
         // Where it scrolls is the window under the mouse: the middle of the screen unless told otherwise.
         const aimed = args.element !== undefined || (args.x !== undefined && args.y !== undefined);
-        const p = aimed ? this.#point(args) : { x: this.last.screen.w / 2, y: this.last.screen.h / 2 };
+        const o = this.last.origin ?? { x: 0, y: 0 };
+        const p = aimed ? this.#point(args) : { x: o.x + this.last.screen.w / 2, y: o.y + this.last.screen.h / 2 };
         const dy = Math.round(Number(args.dy ?? 0));
         const dx = Math.round(Number(args.dx ?? 0));
         if (!dy && !dx) throw new ToolError('"dy" (lines down; negative goes up) or "dx" (lines right) is required.');
@@ -645,6 +656,8 @@ export class Desktop {
       t?.count('actions');
       t?.firstAction?.();
     }
+    this.history.push({ args: { ...args }, label });
+    if (this.history.length > 200) this.history.shift();
     return said;
   }
 }

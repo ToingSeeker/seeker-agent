@@ -21,6 +21,7 @@ import { pickList } from './menu.mjs';
 import { TOOL_BY_NAME, stopAllProcesses } from './tools.mjs';
 import { desktop as screenDesktop } from './desktop.mjs';
 import { attachNativeBridge } from './dive/native-bridge.mjs';
+import { phoneMayApprove, phoneSeesScreen } from './dive.mjs';
 import { UI, gitInfo, tildify, truncate } from './ui.mjs';
 
 const USAGE = `SEEKER v${VERSION} — your local coding companion, running on Ollama
@@ -487,7 +488,8 @@ export async function main(argv) {
   const port = term ? new TerminalLink({ info }) : null;
   const mirror = port ? new Workspace(port, cwd, { id: terminalId(cwd), terminal: true }) : null;
   let phoneAsker = null;
-  const terminalAsker = term ? eitherAsker(permissionAsker(ui, term), { port, term, ui, phone: (request) => phoneAsker?.(request) }) : null;
+  // In a dive the phone answers a screen action only when /dive remote allows it, and never a sensitive one.
+  const terminalAsker = term ? eitherAsker(permissionAsker(ui, term), { port, term, ui, phone: (request) => (phoneMayApprove(permissions.dive, request) ? phoneAsker?.(request) : null) }) : null;
   // In a dive on the native engine a question is asked on the Seeker Dive app's approval card as well.
   const permissions = new Permissions({ mode: config.permissionMode, cwd, ask: terminalAsker && ((request) => (nativeBridge && permissions.dive ? nativeBridge.ask(request, terminalAsker, () => term.cancelWait()) : terminalAsker(request))), autoLearn: config.autoLearn });
   if (opts.plan) permissions.planning = true;
@@ -583,7 +585,9 @@ export async function main(argv) {
     toolRunning: () => diveShow(diveStep),
     startSpinner: () => diveShow('Thinking…'),
   };
-  const agent = new Agent({ config, ui: mirror ? teeUi(teeUi(ui, mirror.ui), overlayTap) : ui, permissions, provider, info, cwd });
+  // A dive's screenshots reach a linked phone only when /dive remote monitor or approve is on (V4-06).
+  const phoneUi = mirror && new Proxy(mirror.ui, { get: (target, key) => (key === 'toolDone' ? (note, display, maxLines, images = []) => target.toolDone(note, display, maxLines, phoneSeesScreen(permissions.dive) ? images : (Array.isArray(images) ? images : []).filter((image) => !/^screen/.test(String(image?.name ?? '')))) : typeof target[key] === 'function' ? target[key].bind(target) : target[key]) });
+  const agent = new Agent({ config, ui: mirror ? teeUi(teeUi(ui, phoneUi), overlayTap) : ui, permissions, provider, info, cwd });
   const session = new Session(cwd);
   agent.session = session;
   if (port) {

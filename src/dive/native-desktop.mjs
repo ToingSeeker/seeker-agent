@@ -55,8 +55,9 @@ export function toProtocolStep(step) {
 
 /** The Desktop backend over a connected NativeClient. */
 export class NativeBackend {
-  constructor(client, { sessionId = `dive-${Date.now().toString(36)}` } = {}) {
+  constructor(client, { sessionId = `dive-${Date.now().toString(36)}`, displayId = null } = {}) {
     this.client = client;
+    this.displayId = displayId;
     this.sessionId = sessionId;
     this.revision = 0;
     this.seq = 0;
@@ -69,7 +70,10 @@ export class NativeBackend {
     try {
       const wantsAx = elements || focus;
       const [state, ax] = await Promise.all([this.client.request('state.get'), wantsAx ? this.#ax({ elements, max, axMs }) : null]);
-      return { screen: state.screen, mouse: state.mouse, app: ax?.app ?? state.app ?? '', ...(ax?.focus && { focus: ax.focus }), ...(elements && { window: ax?.window ?? null, elements: ax?.elements ?? [], partial: Boolean(ax?.partial), ...(ax?.axError && { axError: ax.axError }) }) };
+      // The display this dive captures (diveDisplay, V4-04) or the main one, with its place in the global space.
+      const chosen = (this.displayId && state.displays?.find((d) => String(d.id) === String(this.displayId))) || state.displays?.find((d) => d.main) || null;
+      const screen = chosen ? { x: chosen.x, y: chosen.y, w: chosen.w, h: chosen.h } : state.screen;
+      return { screen, mouse: state.mouse, app: ax?.app ?? state.app ?? '', ...(ax?.focus && { focus: ax.focus }), ...(elements && { window: ax?.window ?? null, elements: ax?.elements ?? [], partial: Boolean(ax?.partial), ...(ax?.axError && { axError: ax.axError }) }) };
     } catch (err) {
       throw explain(err);
     }
@@ -177,9 +181,10 @@ export const NativeDesktop = {
     try {
       writeCompanionFile();
     } catch {}
-    const backend = new NativeBackend(client);
+    const displayId = config.diveDisplay ? Number(config.diveDisplay) : null;
+    const backend = new NativeBackend(client, { displayId });
     try {
-      await client.request('session.start', { sessionId: backend.sessionId, mode, scope: {} });
+      await client.request('session.start', { sessionId: backend.sessionId, mode, scope: displayId ? { displayId } : {} });
     } catch (err) {
       client.close();
       throw explain(err);

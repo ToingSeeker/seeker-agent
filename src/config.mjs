@@ -124,6 +124,8 @@ export const DEFAULTS = {
   // How a dive picks its model (src/dive/capabilities.mjs PROFILES): balanced, fast or local; and the most one dive
   // may spend ('' for no limit; tokens such as '500k' or dollars such as '$1').
   diveProfile: 'balanced',
+  // The display a native dive captures ('' for the main one), by its id (/dive display).
+  diveDisplay: '',
   diveSpendCap: '',
 };
 
@@ -184,6 +186,7 @@ export const SETTINGS = {
   diveMetrics: { parse: bool, help: "save each dive's stage timings (text only: no task, screenshots or audio) to ~/.seeker/dive/metrics.jsonl", terminalOnly: true },
   diveEngine: { parse: (v) => (['legacy', 'native', 'auto'].includes(v.toLowerCase()) ? v.toLowerCase() : undefined), help: 'what sees and drives the screen in a dive: legacy (screencapture + osascript), native (the Seeker Dive app, beta) or auto', terminalOnly: true },
   diveProfile: { parse: (v) => (['balanced', 'fast', 'local'].includes(v.toLowerCase()) ? v.toLowerCase() : undefined), help: 'balanced (long tasks on your model, short steps on diveModel), fast (diveModel for everything) or local (never a cloud model in a dive)', terminalOnly: true },
+  diveDisplay: { parse: (v) => (['', 'main', '-'].includes(v.trim().toLowerCase()) ? '' : /^\d{1,12}$/.test(v.trim()) ? v.trim() : undefined), help: 'the display a native dive captures, by id ("main" for the main display); /dive display lists the choice', terminalOnly: true },
   diveSpendCap: { parse: budgetSetting, help: "the most one dive may spend: tokens ('500k') or dollars ('$1'); '' for no limit", terminalOnly: true },
   diveOverlay: { parse: bool, help: 'during a dive, show what it is doing in a strip at the top of the screen (left out of its screenshots)', terminalOnly: true },
   apiKeys: { parse: () => undefined, help: 'API keys of the cloud providers: Enter to choose one and paste its key', opens: true, terminalOnly: true },
