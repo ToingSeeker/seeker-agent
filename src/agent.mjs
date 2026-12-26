@@ -1,7 +1,7 @@
 // The agent loop: send the conversation to the model, run whatever tools it
 // asks for, feed the results back, repeat until it answers without a tool call.
 import { MAX_HELPERS, TOOLS, ToolError, clip, toolSpecs, validateArgs } from './tools.mjs';
-import { DESKTOP_TOOLS, desktopEnabled } from './desktop.mjs';
+import { DESKTOP_TOOLS, desktop, desktopEnabled } from './desktop.mjs';
 import { diveNote, diveSystem, recentTurns } from './dive.mjs';
 import { telemetry } from './dive/telemetry.mjs';
 import path from 'node:path';
@@ -223,8 +223,18 @@ export class Agent {
   async #startDiveModel() {
     const wanted = String(this.config.diveModel ?? '').trim();
     if (!wanted || !this.permissions?.dive || this.review || this.parent || this.provider.ownTools) return;
+    const profile = this.config.diveProfile ?? 'balanced';
+    // A long or multi-step task (src/dive/router.mjs) is planned by the conversation's own model, unless the
+    // profile is fast.
+    if (this.diveRoute === 'planner' && profile !== 'fast') return;
     const target = await this.#helperTarget(wanted, { what: 'diveModel' });
     if (target.model === this.model && target.provider.id === this.provider.id) return;
+    // The local profile never sends a dive's screen to a cloud model, not even as a fallback (V3-09).
+    if (profile === 'local' && !target.provider.local) {
+      if (!this.diveModelWarned) this.ui.warn(`  ⚠ diveModel "${wanted}" is a cloud model and diveProfile is local, so the dive runs on ${this.model}.`);
+      this.diveModelWarned = true;
+      return;
+    }
     if (!target.info?.vision || !target.info?.tools) {
       if (!this.diveModelWarned) this.ui.warn(`  ⚠ diveModel "${wanted}" cannot ${target.info?.vision ? 'call tools' : 'see images'}, so the dive runs on ${this.model}.`);
       this.diveModelWarned = true;
@@ -232,6 +242,20 @@ export class Agent {
     }
     this.diveSwap = { model: this.model, info: this.info, provider: this.provider, primary: this.primary };
     this.setModel(target.model, target.info, target.provider);
+  }
+
+  /**
+   * A dive's spend cap (diveSpendCap, V3-09): once what its messages cost passes it, the message in progress stops
+   * and every further screen action is refused (src/dive.mjs diveRefusal) until the user raises it or starts again.
+   */
+  #checkDiveCap() {
+    const dive = this.permissions.dive;
+    const start = dive.spentAtStart ?? { tokens: 0, usd: 0 };
+    const used = { tokens: this.spent.tokens - start.tokens, usd: this.spent.usd - start.usd };
+    if (dive.capped || !overBudget(used, dive.cap)) return;
+    dive.capped = true;
+    this.ui.warn(`  ⏹ This dive reached its spend cap (diveSpendCap ${describeBudget(dive.cap)}; used ${describeSpent({ ...used, unpriced: 0 })}). Raise it in /config or start a new dive.`);
+    this.controller?.abort();
   }
 
   #endDiveModel() {
@@ -687,6 +711,7 @@ export class Agent {
             const cost = replyCost(spent, { provider: this.provider.id, model: this.model, local });
             addSpent(this.spent, cost);
             if (this.budgeted) this.parent?.chargeHelper(cost);
+            if (this.permissions?.dive?.cap && !this.parent && !this.review) this.#checkDiveCap();
           }
           this.lastStats = {
             tokensPerSecond: chunk.eval_duration ? (chunk.eval_count / chunk.eval_duration) * 1e9 : 0,
@@ -1420,6 +1445,8 @@ export class Agent {
     ui.turnStart({ model: this.model });
     const diving = this.permissions?.dive && !this.review && !this.parent ? telemetry() : null;
     diving?.markTurn();
+    // The native engine sends a picture again with this message, changed or not (src/dive/native-desktop.mjs).
+    if (this.permissions?.dive && !this.review && !this.parent) desktop().newTurn?.();
     let failed = false;
     // An approved orchestration is carried out by code first; the lead then reports on it, and may only look.
     if (this.orch?.state === 'approved' && !this.parent && !this.review) {

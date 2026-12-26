@@ -718,7 +718,8 @@ menyebut langkah mana yang sudah jalan dan tidak pernah dilaporkan selesai.
 **Engine native (beta).** `diveEngine native` (atau `auto`) memindahkan mata dan tangan dive ke **Seeker Dive**,
 aplikasi menu bar kecil (`native/SeekerDive`, Swift): ScreenCaptureKit menyimpan frame terbaru di memori, kontrol
 jendela datang dari cache yang dijaga terkini oleh Accessibility API, dan input lewat CGEvent. Pemeriksaan keamanan
-dan pesan ke model tetap sama, dan jeda sesudah aksi menunggu layar tenang, bukan 400 ms tetap. Panel melayang aplikasinya menunjukkan
+dan pesan ke model tetap sama; look yang tidak menemukan perubahan di layar tidak mengirim gambar lagi dalam pesan
+yang sama, dan jeda sesudah aksi menunggu layar tenang, bukan 400 ms tetap. Panel melayang aplikasinya menunjukkan
 apa yang sedang dikerjakan dive, kotak untuk mengarahkannya ("Steer or ask anything…"), Guide/Drive, Pause dan Stop;
 pertanyaan muncul sebagai kartu persetujuan di sana dan di terminal, mana yang dijawab duluan yang berlaku; target
 dive dilingkari di layar; Inspector menampilkan aktivitas dan waktu per tahap. Stop, Pause, atau menggerakkan mouse
@@ -729,6 +730,16 @@ ditandatangani ad hoc — belum dinotarisasi, yang butuh Developer ID). Dijalank
 Recording dan Accessibility terminal; dibuka sendiri, ia meminta izinnya sendiri. **Start Dive** di menu bar-nya
 menjalankan `seeker dive-host`, dive tanpa terminal sama sekali, setelah `seeker dive` pernah dijalankan sekali.
 Protokol di antara keduanya ada di `protocol/dive-ipc-v1.md`.
+
+**Suara di aplikasi, steer, dan profil.** Di engine native, dive yang mendengar memakai pengenalan suara on-device
+aplikasinya terus-menerus: kata-kata parsial tampil saat diucapkan dan memotong suara SEEKER, perintah scroll bisa
+mulai sebelum kalimat selesai (hanya yang bisa dibatalkan, hanya di drive), dan kalimat yang selesai saat SEEKER
+bekerja mengarahkannya. SEEKER saat ini bicara dengan setiap provider bergiliran, dan aplikasinya bilang begitu
+("Turn-based"): adapter full-duplex (OpenAI Realtime, Gemini Live) belum disambungkan. `diveProfile` memilih model
+per instruksi: `balanced` (tugas panjang atau bertahap di model percakapanmu, langkah pendek di `diveModel`), `fast`
+(`diveModel` untuk semua) atau `local` (dive menolak mulai di model cloud dan tidak pernah pindah ke sana).
+`diveSpendCap` (`500k` token atau `$1`) menghentikan dive yang biayanya lewat batas dan menolak aksi berikutnya.
+Mengucapkan atau mengetik `code: <tugas>` di dalam dive mengakhirinya dan menyerahkan tugas itu ke sisi coding.
 
 ## Pasang
 
@@ -1208,8 +1219,9 @@ rantainya.
 | `src/dive/engine.mjs` | `diveEngine`: legacy, native atau auto, dipilih sekali per dive; tidak pernah ditukar di tengah dive |
 | `src/dive/native-client.mjs` | Socket lokal ke aplikasi Seeker Dive (protocol/dive-ipc-v1.md): handshake token, request, event |
 | `src/dive/native-desktop.mjs` | Engine native: pemeriksaan Desktop yang sama di atas frame, cache AX, input dan wait aplikasinya |
-| `src/dive/native-bridge.mjs` | Aplikasi sebagai wajah dive: status, kartu persetujuan, Stop/Pause/takeover, steer |
+| `src/dive/native-bridge.mjs` | Aplikasi sebagai wajah dive: status, kartu persetujuan, Stop/Pause/takeover, steer, suara on-device |
 | `src/dive/host.mjs` | `seeker dive-host`: dive tanpa terminal, dimulai dari menu bar aplikasi |
+| `src/dive/session.mjs` · `router.mjs` · `capabilities.mjs` | Status tugas dan revisi intent · ke mana instruksi pergi · kemampuan nyata tiap provider |
 | `native/SeekerDive/` | Aplikasi pendamping Seeker Dive (Swift): ScreenCaptureKit, AX, CGEvent, suara on-device, panel, inspector |
 | `src/images.mjs` | gambar dalam percakapan: mencari file yang disebut di pesan, memuatnya, clipboard, pratinjau dan gambar utuh untuk HP, gambar Quick Look di kartu file |
 | `src/transfer.mjs` | file utuh antara HP dan Mac: potongan terenkripsi lewat relay, folder kiriman, dan file yang ditawarkan jawaban untuk didownload beserta isi kartunya (durasi video, waktu terakhir diubah) |

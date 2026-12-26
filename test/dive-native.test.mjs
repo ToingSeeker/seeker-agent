@@ -104,7 +104,7 @@ test('native client: a request the companion never answers times out', async () 
   await fake.close();
 });
 
-test('native desktop: a look uses the newest frame and the cached controls', async () => {
+test('native desktop: a look uses the newest frame and the cached controls; an unchanged screen sends no new picture until the next message', async () => {
   const fake = await fakeCompanion();
   const desktop = await NativeDesktop.open({ connect: fake.connect, mode: 'drive' });
   assert.equal(desktop.engine, 'native');
@@ -113,7 +113,13 @@ test('native desktop: a look uses the newest frame and the cached controls', asy
   assert.equal(first.images.length, 1);
   assert.equal(first.images[0].data, Buffer.from('jpegdata').toString('base64'));
   assert.match(first.output, /\[1\] button "Bold" at 120,110/);
-  assert.equal((await desktop.look()).images.length, 1, 'every look has its picture');
+  const again = await desktop.look();
+  assert.equal(again.images.length, 0, 'nothing new on screen: no picture');
+  assert.match(again.output, /Nothing on screen has changed since the last picture/);
+  desktop.newTurn();
+  assert.equal((await desktop.look()).images.length, 1, 'a new message gets a picture again');
+  fake.state.frameId++;
+  assert.equal((await desktop.look()).images.length, 1, 'a changed screen gets a picture');
   await desktop.close();
   assert.ok(fake.types().includes('session.stop'));
   await fake.close();

@@ -667,6 +667,15 @@ export async function runCommand(input, ctx) {
       if (!desktopEnabled({ desktop: true })) return ui.warn('  /dive works on macOS only.');
       if (!agent.caps.vision && !agent.provider.ownTools) return ui.warn(`  ${agent.model} cannot see images, so it cannot look at the screen. Switch to a vision model with /model.`);
       if (permissions.planning) return ui.warn('  Plan mode is on: /plan off first, or use /dive dry-run, which only writes the steps.');
+      {
+        // The local profile never puts a dive's screen in front of a cloud model (V3-09).
+        const { profileRefusal } = await import('./dive/capabilities.mjs');
+        const { providerDefs } = await import('./providers.mjs');
+        const prefix = String(config.diveModel ?? '').includes(':') ? String(config.diveModel).split(':')[0] : null;
+        const diveProvider = prefix ? providerDefs(config).find((p) => p.id === prefix) ?? null : null;
+        const refused = profileRefusal(config.diveProfile ?? 'balanced', { provider: agent.provider, diveProvider });
+        if (refused) return ui.warn(`  ${refused}`);
+      }
       if (permissions.dive) endDive(permissions, config);
       permissions.dive = newDive(mode, config.diveMaxSteps ?? 30, voiceOf(config.diveVoice));
       beginDive(permissions.dive, { config, agent });

@@ -364,6 +364,9 @@ export class Desktop {
     }
     const { info, shot } = await this.#capture(reading);
     const scale = shot.scale;
+    // The native engine leaves the picture out when nothing on screen changed since the one the model already has
+    // (PRD V3-05): the text says so, and the controls are listed as usual.
+    const pictured = shot.unchanged ? [] : [shot.image];
     // Only the main display is in the picture: a control whose middle is on another display cannot be aimed at.
     const onMain = (p) => p.x >= 0 && p.y >= 0 && p.x < info.screen.w && p.y < info.screen.h;
     const els = (info.elements ?? []).filter((el) => onMain(middle(el))).map((el, i) => ({ ...el, id: i + 1 }));
@@ -372,7 +375,7 @@ export class Desktop {
     const win = info.window;
     const elsewhere = win && !onMain(middle(win));
     const lines = [
-      `Screen: ${shot.width}x${shot.height} pixels (the main display, ${Math.round(info.screen.w)}x${Math.round(info.screen.h)} points${scale < 1 ? `, scaled by ${scale.toFixed(2)}` : ''}). Every x/y you give screen_act is in this picture's pixels.`,
+      `Screen: ${shot.width}x${shot.height} pixels (the main display, ${Math.round(info.screen.w)}x${Math.round(info.screen.h)} points${scale < 1 ? `, scaled by ${scale.toFixed(2)}` : ''}). Every x/y you give screen_act is in this picture's pixels.${shot.unchanged ? ' Nothing on screen has changed since the last picture you were sent, so no new one is attached: use that one.' : ''}`,
       `Front app: ${info.app || 'unknown'}${win?.name ? ` — window "${String(win.name).slice(0, 80)}"` : ''}.${onMain(info.mouse) ? ` Mouse at ${px(info.mouse.x)},${px(info.mouse.y)}.` : ' The mouse is on another display.'}`,
     ];
     if (elsewhere) lines.push('The front window is on another display, which is not in this picture. Work only with what the picture shows; if the task needs that window, ask the user to move it to the main display.');
@@ -388,7 +391,7 @@ export class Desktop {
       lines.push(info.axError ? `The window's controls could not be read (${info.axError.slice(0, 120)}); work from the picture. Clicks aimed from the picture alone are asked about first, since what they hit cannot be checked.` : 'No controls could be read for this window; work from the picture.');
     }
     lines.push(UNTRUSTED_NOTE);
-    return { output: lines.join('\n'), note: `${shot.width}x${shot.height}${els.length ? ` · ${els.length} controls` : ''}`, images: [shot.image] };
+    return { output: lines.join('\n'), note: `${shot.unchanged ? 'unchanged' : `${shot.width}x${shot.height}`}${els.length ? ` · ${els.length} controls` : ''}`, images: pictured };
   }
 
   /** The control `args.element` names in the last look, or the one under args.x/args.y, or null. */

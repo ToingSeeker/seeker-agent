@@ -8,6 +8,7 @@
 // the microphone listened to) is in src/dive-voice.mjs.
 
 import path from 'node:path';
+import { parseBudget } from './budget.mjs';
 import { HOME_DIR } from './config.mjs';
 import { finishTelemetry, startTelemetry, telemetry } from './dive/telemetry.mjs';
 
@@ -115,6 +116,7 @@ export const divePrompt = (task) => `Dive task: ${task}`;
 export function diveRefusal(dive, args = {}) {
   if (!dive) return null;
   const steps = actionsIn(args);
+  if (dive.capped) return 'Not done: this dive reached its spend cap (diveSpendCap). Stop here and say what is left; the user can raise the cap or start a new dive.';
   if (dive.mode === 'dry-run') return 'Not done: this dive is a dry run, so the mouse and keyboard are not used. Write the step you would take instead, and go on with the plan.';
   if (dive.mode === 'guide' && !steps.every((s) => ['move', 'wait'].includes(String(s?.action ?? '')))) return 'Not done: in guide mode the user does the clicking and typing. Tell them what to do (you may point with action "move"), then look again once they have.';
   if (dive.mode === 'drive' && dive.actions + steps.length > dive.maxSteps && dive.actions < dive.maxSteps) {
@@ -136,6 +138,12 @@ export const metricsFile = (home) => path.join(home, 'dive', 'metrics.jsonl');
 
 /** A dive begins: its timings start (src/dive/telemetry.mjs). */
 export function beginDive(dive, { config = {}, agent = null } = {}) {
+  // The spend cap counts from here (src/agent.mjs #checkDiveCap).
+  const cap = parseBudget(config.diveSpendCap ?? '');
+  if (cap) {
+    dive.cap = cap;
+    dive.spentAtStart = { ...(agent?.spent ?? { tokens: 0, usd: 0 }) };
+  }
   startTelemetry({ sessionId: `dive-${Date.now().toString(36)}`, mode: dive.mode, engine: config.diveEngine ?? 'legacy', provider: agent?.provider?.id ?? null, model: String(config.diveModel || agent?.model || '') || null, lean: config.diveLean !== false });
   return dive;
 }

@@ -319,7 +319,8 @@ steps were done and is never reported as done.
 **Native engine (beta).** `diveEngine native` (or `auto`) moves the dive's eyes and hands into **Seeker Dive**,
 a small menu-bar app (`native/SeekerDive`, Swift): ScreenCaptureKit keeps the newest frame in memory, the window's
 controls come from a cache kept current by the Accessibility API, and input goes through CGEvent. Same safety
-checks, same messages to the model, and the pause after an action waits for the screen to settle instead of a fixed 400 ms. The app's floating
+checks, same messages to the model; a look that finds nothing new on screen sends no picture again in the same
+message, and the pause after an action waits for the screen to settle instead of a fixed 400 ms. The app's floating
 panel shows what the dive is doing, a composer to steer it ("Steer or ask anything…"), Guide/Drive, Pause and
 Stop; questions appear as an approval card there and in the terminal, whichever answers first decides; a
 dive's targets are ringed on screen; the Inspector shows the activity and the stage timings. Stop, Pause or moving
@@ -330,6 +331,16 @@ notarized, which needs a Developer ID). Started by SEEKER it shares the terminal
 Accessibility permissions; opened on its own it asks for its own. Its menu bar's **Start Dive** runs
 `seeker dive-host`, a dive with no terminal at all, once `seeker dive` has run once. The protocol between the two
 is `protocol/dive-ipc-v1.md`.
+
+**Voice in the app, steering and profiles.** On the native engine a listening dive hears through the app's
+on-device speech recognition all the time: partial words show as they come and cut SEEKER's voice off, a scroll
+command can start before the sentence ends (only reversible ones, only in drive), and finished words while SEEKER
+works steer it. SEEKER talks to every provider turn by turn today, and the app says so ("Turn-based"): full-duplex
+adapters (OpenAI Realtime, Gemini Live) are not wired yet. `diveProfile` picks the model per instruction: `balanced`
+(long or multi-step tasks on your conversation model, short steps on `diveModel`), `fast` (`diveModel` for all) or
+`local` (a dive refuses to start on a cloud model and never falls back to one). `diveSpendCap` (`500k` tokens or
+`$1`) stops a dive that costs more and refuses its further actions. Saying or typing `code: <task>` in a dive ends
+it and hands the task to the coding side.
 
 ## Install
 
@@ -1208,8 +1219,9 @@ plain Node.
 | `src/dive/engine.mjs` | `diveEngine`: legacy, native or auto, chosen once per dive; never switched mid-dive |
 | `src/dive/native-client.mjs` | The local socket to the Seeker Dive app (protocol/dive-ipc-v1.md): token handshake, requests, events |
 | `src/dive/native-desktop.mjs` | The native engine: the same Desktop checks over the app's frames, AX cache, input and waits |
-| `src/dive/native-bridge.mjs` | The app as the dive's face: status, approval cards, Stop/Pause/takeover, steering |
+| `src/dive/native-bridge.mjs` | The app as the dive's face: status, approval cards, Stop/Pause/takeover, steering, on-device speech |
 | `src/dive/host.mjs` | `seeker dive-host`: a dive with no terminal, started from the app's menu bar |
+| `src/dive/session.mjs` · `router.mjs` · `capabilities.mjs` | Task states and intent revisions · where an instruction goes · what each provider can really do |
 | `native/SeekerDive/` | The Seeker Dive companion app (Swift): ScreenCaptureKit, AX, CGEvent, on-device speech, panel, inspector |
 | `src/speech.mjs` | cloud voices for talk mode: a piece of a reply spoken by Azure AI Speech with the key kept on the Mac |
 | `src/transfer.mjs` | whole files between the phone and the Mac: encrypted pieces through the relay, the inbox, the files an answer offers for download and what their cards show (a video's length, when it changed) |
