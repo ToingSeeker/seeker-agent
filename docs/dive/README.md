@@ -61,6 +61,9 @@ reference Mac.
 Built: task state model and intent revisions (`src/dive/session.mjs`), router (`router.mjs`), capability registry
 with truthful labels (`capabilities.mjs`), profiles and spend cap, single input writer, on-device speech with
 barge-in, early reversible actions and steering (`native-bridge.mjs`); tests in `test/dive-realtime.test.mjs`.
+Corrections (`router.mjs isCorrection`) stop the step on the partial transcript and run the sentence next; an
+instruction the provider cannot take mid-step is redirected the same way instead of being dropped; Claude Code takes
+steers in its running query (`claude-code.mjs`, priority `next`; `test/claude-code-steer.test.mjs`).
 
 Not done: full-duplex provider adapters (OpenAI Realtime, Gemini Live, Responses WebSocket). This machine has no
 key for them, so nothing could be verified; every dive is labelled Turn-based. The V3 release gate ("continuous

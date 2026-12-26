@@ -335,7 +335,10 @@ is `protocol/dive-ipc-v1.md`.
 **Voice in the app, steering and profiles.** On the native engine a listening dive hears through the app's
 on-device speech recognition all the time: partial words show as they come and cut SEEKER's voice off, a scroll
 command can start before the sentence ends (only reversible ones, only in drive), and finished words while SEEKER
-works steer it. SEEKER talks to every provider turn by turn today, and the app says so ("Turn-based"): full-duplex
+works steer it. A correction — words that open with "no", "wait", "wrong", "bukan", "salah", "jangan", "tunggu" —
+stops the step at once, on the partial words already (the model call in flight and any action planned for it), and
+the whole sentence is the next instruction. What the provider cannot take mid-step is handled the same way: never
+dropped. The same holds for a dive with no terminal (`seeker dive-host`). SEEKER talks to every provider turn by turn today, and the app says so ("Turn-based"): full-duplex
 adapters (OpenAI Realtime, Gemini Live) are not wired yet. `diveProfile` picks the model per instruction: `balanced`
 (long or multi-step tasks on your conversation model, short steps on `diveModel`), `fast` (`diveModel` for all) or
 `local` (a dive refuses to start on a cloud model and never falls back to one). `diveSpendCap` (`500k` tokens or
@@ -1084,9 +1087,8 @@ kept awake while `seeker remote` runs. Stop it with Ctrl+C.
   notification of a finished run opens it there too. Only the jobs' own saved replies can be read this way.
 - **Sending while it works** — a message sent while the agent is busy asks where it should go. *Queue next*
   keeps it on the computer (`~/.seeker/queue.json`) and runs it when the current task has completed, in the
-  order sent. *Steer current task* hands it to the running task, which reads it before its next step; that
-  works with Ollama and the API providers, not with Claude Code, which runs a whole task in one request and
-  is offered Queue only. After a task that was stopped or failed, and after `seeker remote` is restarted,
+  order sent. *Steer current task* hands it to the running task, which reads it before its next step; with
+  Claude Code it goes into the running request, and Claude Code takes it in between its tool rounds. After a task that was stopped or failed, and after `seeker remote` is restarted,
   nothing waiting starts by itself: the queue is paused until you resume it. Pictures cannot be queued, and
   a session typed in a terminal has no queue.
 - **Approvals** — each command and each file change waits here. A change is shown as a diff with line

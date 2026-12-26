@@ -87,7 +87,7 @@ test('spend cap: counted from the dive start; once passed, every screen action i
 });
 
 /** A bridge over a fake client that records what is sent and lets the test emit the app's events. */
-function bridgeOver({ mode = 'drive' } = {}) {
+function bridgeOver({ mode = 'drive', agent = { provider: { id: 'ollama', label: 'Ollama', local: true }, model: 'qwen-vl' }, steer = null } = {}) {
   const client = new EventEmitter();
   client.sent = [];
   client.closed = false;
@@ -96,7 +96,17 @@ function bridgeOver({ mode = 'drive' } = {}) {
   const backend = { revision: 0, setRevision: async (r) => (backend.revision = r) };
   const calls = [];
   const permissions = { dive: { mode, actions: 0, maxSteps: 5 } };
-  const bridge = attachNativeBridge({ desktop: { client, backend, last: { app: 'Notes' } }, permissions, agent: { provider: { id: 'ollama', label: 'Ollama', local: true }, model: 'qwen-vl' }, hooks: { bargeIn: () => calls.push(['bargeIn']), early: (a) => calls.push(['early', a]), heard: (t) => calls.push(['heard', t]) } });
+  const hooks = {
+    bargeIn: () => calls.push(['bargeIn']),
+    early: (a) => calls.push(['early', a]),
+    next: (t, { from } = {}) => calls.push(['heard', t, from]),
+    interrupt: (reason) => {
+      calls.push(['interrupt', reason, backend.revision]);
+      agent.busy = false; // the step stops
+    },
+    steer: (t) => (calls.push(['steer', t]), steer ? steer(t) : true),
+  };
+  const bridge = attachNativeBridge({ desktop: { client, backend, last: { app: 'Notes' } }, permissions, agent, hooks });
   return { client, backend, calls, bridge, permissions };
 }
 
@@ -115,7 +125,7 @@ test('speech: partial words show and cut SEEKER\'s voice; a reversible command s
   client.emit('speech.partial', { text: 'actually make it' });
   client.emit('speech.final', { text: 'actually make it amber' });
   await sleep(10);
-  assert.deepEqual(calls.at(-1), ['heard', 'actually make it amber']);
+  assert.deepEqual(calls.at(-1), ['heard', 'actually make it amber', 'voice']);
   assert.equal(backend.revision, 1, 'the revision went up before the words reached the model');
   bridge.show('Applying heading style');
   const status = client.sent.findLast((m) => m.type === 'ui.status').payload;
@@ -133,6 +143,58 @@ test('speech: in guide mode nothing is done early, even scrolling', async () => 
   client.emit('speech.final', { text: 'scroll down' });
   await sleep(10);
   assert.equal(calls.filter((c) => c[0] === 'early').length, 0);
-  assert.deepEqual(calls.at(-1), ['heard', 'scroll down']);
+  assert.deepEqual(calls.at(-1), ['heard', 'scroll down', 'voice']);
+  bridge.detach();
+});
+
+test('router: a correction is told by its first words only ("bukan" is not "buka", "no" is not "nomor")', async () => {
+  const { isCorrection } = await import('../src/dive/router.mjs');
+  for (const said of ['bukan', 'bukan yang itu, yang kiri', 'salah, tombol biru', 'tunggu dulu', 'jangan diklik', 'no, the left one', 'wait', 'Stop!', 'eh bukan', 'not that one', 'nggak, yang bawah']) assert.equal(isCorrection(said), true, said);
+  for (const said of ['buka safari', 'nomor 3', 'make it bold', 'scroll down', 'klik tombol salah satu', 'tunggal', '', 'notes app']) assert.equal(isCorrection(said), false, said);
+});
+
+test('speech while working: a steer is held for the step; a correction stops the step on its partial words, once, and runs next', async () => {
+  const agent = { provider: { id: 'ollama' }, busy: true, takeSteers: () => [] };
+  const { client, backend, calls, bridge } = bridgeOver({ agent });
+  // A plain instruction while working: held for the step in progress, after the revision went up.
+  client.emit('speech.final', { text: 'make it amber' });
+  await sleep(10);
+  assert.deepEqual(calls.at(-1), ['steer', 'make it amber']);
+  assert.equal(backend.revision, 1);
+  assert.equal(calls.some((c) => c[0] === 'interrupt'), false);
+  // A correction: stopped on the partial words, before the sentence ends, and only once.
+  client.emit('speech.partial', { text: 'bukan' });
+  client.emit('speech.partial', { text: 'bukan yang' });
+  await sleep(10);
+  const cuts = calls.filter((c) => c[0] === 'interrupt');
+  assert.equal(cuts.length, 1, 'one stop per utterance');
+  assert.equal(cuts[0][2], 2, 'the revision went up before the step was stopped');
+  client.emit('speech.final', { text: 'bukan yang itu, yang kiri' });
+  await sleep(10);
+  assert.deepEqual(calls.at(-1), ['heard', 'bukan yang itu, yang kiri', 'voice'], 'the whole sentence is the next instruction, not a steer');
+  assert.equal(calls.filter((c) => c[0] === 'interrupt').length, 1);
+  bridge.detach();
+});
+
+test('speech while working: what the provider cannot take mid-step stops the step and runs next — never dropped', async () => {
+  const held = ['and save it'];
+  const agent = { provider: { id: 'claude-code' }, busy: true, takeSteers: () => held.splice(0) };
+  const { client, calls, bridge } = bridgeOver({ agent, steer: () => false });
+  client.emit('user.steer', { text: 'use the blue one' });
+  await sleep(10);
+  assert.deepEqual(calls.slice(-2).map((c) => c[0]), ['interrupt', 'heard']);
+  assert.equal(calls.at(-1)[1], 'and save it\nuse the blue one', 'what was held for the stopped step goes first');
+  assert.equal(calls.at(-1)[2], 'native');
+  // Typed in the composer as a correction while working: the step stops without trying a steer.
+  agent.busy = true;
+  const before = calls.filter((c) => c[0] === 'steer').length;
+  client.emit('user.steer', { text: 'salah, yang kanan' });
+  await sleep(10);
+  assert.equal(calls.filter((c) => c[0] === 'steer').length, before);
+  assert.deepEqual(calls.at(-1), ['heard', 'salah, yang kanan', 'native']);
+  // Idle: straight to the next instruction.
+  client.emit('speech.final', { text: 'open Notes' });
+  await sleep(10);
+  assert.deepEqual(calls.at(-1), ['heard', 'open Notes', 'voice']);
   bridge.detach();
 });

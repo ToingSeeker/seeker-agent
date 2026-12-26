@@ -345,8 +345,8 @@ dijaga agar tidak tidur selama `seeker remote` berjalan. Hentikan dengan Ctrl+C.
 - **Mengirim saat agen bekerja** — pesan yang dikirim saat agen sibuk akan ditanya mau dibawa ke mana. *Queue next*
   menyimpannya di komputer (`~/.seeker/queue.json`) dan menjalankannya setelah tugas yang berjalan selesai,
   sesuai urutan kirim. *Steer current task* menyerahkannya ke tugas yang sedang berjalan, yang membacanya
-  sebelum langkah berikutnya; ini berlaku untuk Ollama dan penyedia API, tidak untuk Claude Code, yang
-  menjalankan satu tugas penuh dalam satu permintaan dan hanya ditawari Queue. Setelah tugas dihentikan atau
+  sebelum langkah berikutnya; di Claude Code pesan itu masuk ke permintaan yang sedang berjalan, dan Claude
+  Code menerimanya di antara putaran tool-nya. Setelah tugas dihentikan atau
   gagal, dan setelah `seeker remote` dinyalakan ulang, tidak ada yang jalan sendiri: antrean dijeda sampai
   kamu melanjutkannya. Gambar belum bisa diantrekan, dan sesi yang diketik di terminal tidak punya antrean.
 - **Approvals** — tiap perintah dan tiap perubahan file menunggu di sini. Perubahan ditampilkan sebagai
@@ -734,7 +734,11 @@ Protokol di antara keduanya ada di `protocol/dive-ipc-v1.md`.
 **Suara di aplikasi, steer, dan profil.** Di engine native, dive yang mendengar memakai pengenalan suara on-device
 aplikasinya terus-menerus: kata-kata parsial tampil saat diucapkan dan memotong suara SEEKER, perintah scroll bisa
 mulai sebelum kalimat selesai (hanya yang bisa dibatalkan, hanya di drive), dan kalimat yang selesai saat SEEKER
-bekerja mengarahkannya. SEEKER saat ini bicara dengan setiap provider bergiliran, dan aplikasinya bilang begitu
+bekerja mengarahkannya. Koreksi — kalimat yang dibuka dengan "bukan", "salah", "jangan", "tunggu", "no", "wait",
+"wrong" — langsung menghentikan langkah yang berjalan, sudah dari kata-kata parsialnya (panggilan model yang sedang
+jalan dan aksi yang direncanakan untuknya), lalu seluruh kalimatnya jadi instruksi berikutnya. Yang tidak bisa
+diterima provider di tengah langkah diperlakukan sama: tidak pernah dibuang. Begitu juga untuk dive tanpa terminal
+(`seeker dive-host`). SEEKER saat ini bicara dengan setiap provider bergiliran, dan aplikasinya bilang begitu
 ("Turn-based"): adapter full-duplex (OpenAI Realtime, Gemini Live) belum disambungkan. `diveProfile` memilih model
 per instruksi: `balanced` (tugas panjang atau bertahap di model percakapanmu, langkah pendek di `diveModel`), `fast`
 (`diveModel` untuk semua) atau `local` (dive menolak mulai di model cloud dan tidak pernah pindah ke sana).

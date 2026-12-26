@@ -501,7 +501,9 @@ export async function main(argv) {
   // On the native engine (diveEngine native/auto) the Seeker Dive app is the dive's face instead: status, approval
   // cards, Stop, Pause, steer (src/dive/native-bridge.mjs).
   let nativeBridge = null;
-  const stopTurn = () => (mirror ? mirror.stop() : agent.controller?.abort());
+  // An instruction from the Seeker Dive app that came while a step was running and stopped it: it is the next input.
+  let diveNext = null;
+  const stopTurn =() => (mirror ? mirror.stop() : agent.controller?.abort());
   const diveShow = (text, tone = 'work') => {
     const dive = permissions.dive;
     if (dive && nativeBridge) return nativeBridge.show(text, tone);
@@ -530,11 +532,22 @@ export async function main(argv) {
               } else diveVoiceController?.abort();
               ui.notice(`  ${message}`);
             },
-            inject: (text) => (agent.busy ? agent.steer(text) : term.inject({ voice: text, from: 'native' }) || term.typeIn(text)),
-            heard: (text) => (agent.busy ? agent.steer(text) : term.inject({ voice: text }) || term.typeIn(text)),
+            // A correction (or what the provider cannot take mid-step): the step stops, the dive goes on.
+            interrupt: (reason) => {
+              narrator?.stop();
+              if (!agent.busy) return;
+              stopTurn();
+              term.cancelWait();
+              ui.notice(`  ${reason}: the step stopped, SEEKER goes on from what you said.`);
+            },
+            // The next instruction: into the waiting message box now, or run as soon as the stopped step has ended.
+            next: (text, { from } = {}) => {
+              const value = { voice: text, ...(from === 'native' ? { from } : {}) };
+              if (agent.busy || !term.inject(value)) diveNext = value;
+            },
             bargeIn: () => narrator?.stop(),
             early: (action) => !agent.busy && agent.runInstant(action).catch(() => false),
-            steer: (text) => (agent.busy ? agent.steer(text) : term.inject({ voice: text, from: 'native' }) || term.typeIn(text)),
+            steer: (text) => agent.steer(text, () => ui.notice(`  (steer) ${text}`)),
             ended: async (reason) => {
               ui.warn(`  ${reason}`);
               if (agent.busy) stopTurn();
@@ -924,10 +937,16 @@ export async function main(argv) {
   for (;;) {
     ui.ensureNewline();
     syncDive();
-    if (permissions.dive) diveShow(permissions.dive.voice?.listen ? 'Your turn · say what is next, or type in the terminal' : 'Your turn in the terminal', permissions.dive.voice?.listen ? 'listen' : 'idle');
-    const voiceRound = (diveVoiceController = await diveVoiceRound());
-    const input = await term.readInput({ placeholder: 'Ask Seeker to build, fix, or explore…', suggest, complete, picker });
-    voiceRound?.abort();
+    // Said or typed in the Seeker Dive app while the last step ran: it goes now, with no reply read aloud first.
+    let input = permissions.dive ? diveNext : null;
+    diveNext = null;
+    if (!input) {
+      if (permissions.dive) diveShow(permissions.dive.voice?.listen ? 'Your turn · say what is next, or type in the terminal' : 'Your turn in the terminal', permissions.dive.voice?.listen ? 'listen' : 'idle');
+      const voiceRound = (diveVoiceController = await diveVoiceRound());
+      input = diveNext && permissions.dive ? diveNext : await term.readInput({ placeholder: 'Ask Seeker to build, fix, or explore…', suggest, complete, picker });
+      diveNext = null;
+      voiceRound?.abort();
+    }
     if (input === null) break;
     if (typeof input === 'object' && typeof input.voice === 'string') {
       // Heard on the Mac's microphone (or typed in the Seeker Dive app) in a dive: words for the model, never a

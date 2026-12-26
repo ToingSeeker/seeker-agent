@@ -10,6 +10,11 @@
 //
 // Acting before an utterance ends (V3-07): earlyAction() takes a partial transcript and returns an action only when
 // it is low-risk, unambiguous and reversible — scrolling — so a dive can start moving while the user still talks.
+//
+// A correction (isCorrection): words that open by saying the dive is doing the wrong thing ("no", "wait", "bukan",
+// "salah", "jangan", "tunggu"). Said while SEEKER works, it stops the step at once — the model call in flight and
+// any action already planned — instead of waiting for the step to end; the whole sentence is then the next
+// instruction.
 import { instantAction, isStopCommand } from '../dive-voice.mjs';
 
 const CODING = /^(?:code|coding|kode)\s*:\s*(.+)$|^\/code\s+(.+)$/is;
@@ -29,6 +34,16 @@ export function routeInstruction(text, { mode = 'drive' } = {}) {
   const words = said.split(/\s+/).length;
   if (words > 25 || (STEPS.test(said) && words > 6) || (said.match(/[,;]/g) ?? []).length >= 3) return { route: 'planner' };
   return { route: 'vision' };
+}
+
+// The first words of a correction. Matched on whole words at the start only, so "buka" is not "bukan" and "no"
+// is not "nomor"; "stop" and "berhenti" stop the step here, and said by themselves they still end the dive.
+const CORRECTION = /^(?:(?:eh|eits|aduh|ups|oops|hey|hei)\s+)?(?:no|nope|wait|hold on|stop|not that|not this|wrong|cancel|undo that|bukan|salah|jangan|tunggu|tunggu dulu|stop dulu|berhenti|batal|batalkan|gak|nggak|enggak|ga|bukan itu|bukan yang itu|yang lain)(?:\s|[,.!?]|$)/;
+
+/** Whether `text` (partial or final) opens as a correction of what the dive is doing. */
+export function isCorrection(text) {
+  const said = String(text ?? '').toLowerCase().replace(/[^\p{L}\p{N}' ,.!?]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  return CORRECTION.test(said);
 }
 
 const REVERSIBLE = new Set(['scroll']);
