@@ -655,7 +655,8 @@ Mode dijaga oleh pemeriksaan izin, bukan cuma diminta ke model: di dry-run semua
 aksi kecuali menunjuk, apa pun mode persetujuannya. Di drive satu pesan boleh memakai paling banyak
 `diveMaxSteps` aksi (30); setelah itu SEEKER berhenti dan bilang sudah sampai mana, dan "lanjut" memberi jatah
 yang sama lagi. Tiap pesan dive dikirim ke model dengan layar yang sudah dilihat (lewat pemeriksaan yang sama
-dengan `screen_look` milik model), jadi balasan pertamanya bisa langsung beraksi, tidak perlu minta melihat dulu.
+dengan `screen_look` milik model), jadi balasan pertamanya bisa langsung beraksi, tidak perlu minta melihat dulu;
+saat melihat, kontrol jendela dibaca selagi screenshot diambil.
 Dive juga jalan dengan engine Claude Code: tool layar dipinjamkan lewat server tool SEEKER sendiri dan melewati
 pemeriksaan yang sama (di sana model sendiri yang melihat layar pertama kali). `/dive` tidak tersedia dari HP.
 

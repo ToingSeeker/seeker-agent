@@ -340,6 +340,32 @@ test('desktop: the agent offers the tools only when switched on, and the picture
   }
 });
 
+test('desktop: a look reads the controls while the screenshot is taken, and a failed screenshot is still reported', async () => {
+  // Reading the controls holds until the screenshot has started: one after the other, this look would never end.
+  let shotStarted;
+  const started = new Promise((resolve) => (shotStarted = resolve));
+  const { desktop, state } = fakeMac({ elements: [SEND] });
+  const fakeOsa = desktop.osa;
+  desktop.osa = async (script, arg) => (arg.elements ? (await started, fakeOsa(script, arg)) : fakeOsa(script, arg));
+  const fakeExec = desktop.exec;
+  desktop.exec = async (file, args) => (file.endsWith('screencapture') && shotStarted(), fakeExec(file, args));
+  const result = await Promise.race([desktop.look(), new Promise((_, reject) => setTimeout(() => reject(new Error('the look waited for the controls before taking the screenshot')), 2000))]);
+  assert.match(result.output, /\[1\] button "Send"/);
+  assert.equal(desktop.last.scale, 0.5, 'the picture is still fitted to the display size the controls reading gave');
+  assert.ok(state.execs.findIndex(([f]) => f.endsWith('sips')) > state.execs.findIndex(([f]) => f.endsWith('screencapture')));
+
+  const broken = fakeMac();
+  broken.desktop.exec = async (file) => {
+    if (file.endsWith('screencapture')) throw new Error('not allowed');
+  };
+  await assert.rejects(broken.desktop.look(), /Could not take a screenshot: not allowed.*Screen Recording/);
+  const blind = fakeMac();
+  blind.desktop.osa = async () => {
+    throw new Error('no access');
+  };
+  await assert.rejects(blind.desktop.look({ elements: false }), /Could not read the screen: no access.*Accessibility/);
+});
+
 test('desktop: a dive message comes with the screen already looked at, through the usual permission check', async () => {
   if (process.platform !== 'darwin') return; // the screen tools are macOS only
   const { newDive } = await import('../src/dive.mjs');

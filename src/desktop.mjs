@@ -278,18 +278,26 @@ export class Desktop {
     return (await this.#info()).app ?? '';
   }
 
-  /** A picture of the main display (or of `zoom`, a part of it in points) as JPEG, fitted into maxSide. */
-  async #capture(screen, zoom = null) {
+  /**
+   * A picture of the main display (or of `zoom`, a part of it in points) as JPEG, fitted into maxSide.
+   * `info` is a promise of the screen's facts (#info): the screenshot is taken while it is read, and only
+   * shrinking the picture waits for it, since that needs the display's size. Returns { info, shot }.
+   */
+  async #capture(info, zoom = null) {
     const dir = fs.mkdtempSync(path.join(this.tmpdir, 'seeker-screen-'));
     const raw = path.join(dir, 'raw.png');
     const out = path.join(dir, 'screen.jpg');
     try {
       const region = zoom ? [`-R${[zoom.x, zoom.y, zoom.w, zoom.h].map((n) => Math.round(n)).join(',')}`] : ['-m'];
-      try {
-        await this.exec('/usr/sbin/screencapture', ['-x', '-t', 'png', ...region, raw]);
-      } catch (err) {
+      const grab = this.exec('/usr/sbin/screencapture', ['-x', '-t', 'png', ...region, raw]).catch((err) => {
         throw new ToolError(`Could not take a screenshot: ${err.message}. SEEKER's terminal app needs Screen Recording (System Settings → Privacy & Security → Screen Recording).`);
-      }
+      });
+      // Both are waited for before either's failure is reported, so nothing is left running into a removed folder;
+      // a failure to read the screen is the one reported first, as when they ran one after the other.
+      const [read, took] = await Promise.allSettled([info, grab]);
+      if (read.status === 'rejected') throw read.reason;
+      if (took.status === 'rejected') throw took.reason;
+      const screen = read.value.screen;
       const w = zoom ? zoom.w : screen.w;
       const h = zoom ? zoom.h : screen.h;
       const scale = Math.min(zoom ? 2 : 1, this.maxSide / Math.max(w, h));
@@ -298,7 +306,7 @@ export class Desktop {
       await this.exec('/usr/bin/sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '70', '-z', String(height), String(width), raw, '--out', out]);
       const data = fs.readFileSync(out);
       if (!data.length) throw new ToolError('The screenshot came out empty. Check that SEEKER\'s terminal app has Screen Recording.');
-      return { scale, width, height, image: { name: zoom ? 'screen-zoom.jpg' : 'screen.jpg', mime: 'image/jpeg', data: data.toString('base64') }, bytes: data.length };
+      return { info: read.value, shot: { scale, width, height, image: { name: zoom ? 'screen-zoom.jpg' : 'screen.jpg', mime: 'image/jpeg', data: data.toString('base64') }, bytes: data.length } };
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -310,28 +318,27 @@ export class Desktop {
    */
   async look({ elements = true, zoom = null } = {}) {
     if (this.platform !== 'darwin') throw new ToolError('Looking at the screen works only on macOS.');
-    let info;
-    try {
-      info = await this.#info({ elements: elements && !zoom });
-    } catch (err) {
+    // The front window's controls are read while the screenshot is taken (#capture): the two take about as long.
+    const reading = this.#info({ elements: elements && !zoom }).catch(async (err) => {
       // An app that is slow to answer about its controls still has a picture to look at.
       if (!elements || zoom) throw err;
-      info = { ...(await this.#info()), axError: 'the app took too long to list them' };
-    }
+      return { ...(await this.#info()), axError: 'the app took too long to list them' };
+    });
     if (zoom) {
+      reading.catch(() => {}); // not waited for when the zoom is refused below
       if (!this.last) throw new ToolError('Look at the whole screen first; zoom takes a part of that picture.');
       const z = ['x', 'y', 'width', 'height'].map((k) => Number(zoom[k]));
       if (z.some((n) => !Number.isFinite(n)) || z[2] <= 0 || z[3] <= 0) throw new ToolError('"zoom" needs x, y, width and height in the picture\'s pixels.');
       const s = this.last.scale;
       const part = { x: z[0] / s, y: z[1] / s, w: z[2] / s, h: z[3] / s };
-      const shot = await this.#capture(info.screen, part);
+      const { shot } = await this.#capture(reading, part);
       return {
         output: `A closer look at ${z.map(Math.round).join(', ')} (x, y, width, height) of the last picture, enlarged to ${shot.width}x${shot.height}. It is for reading only: actions still take coordinates in the full picture's pixels.\n${UNTRUSTED_NOTE}`,
         note: `zoom · ${shot.width}x${shot.height}`,
         images: [shot.image],
       };
     }
-    const shot = await this.#capture(info.screen);
+    const { info, shot } = await this.#capture(reading);
     const scale = shot.scale;
     // Only the main display is in the picture: a control whose middle is on another display cannot be aimed at.
     const onMain = (p) => p.x >= 0 && p.y >= 0 && p.x < info.screen.w && p.y < info.screen.h;
