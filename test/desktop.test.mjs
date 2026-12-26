@@ -460,3 +460,17 @@ test('desktop: a dive request is lean (short prompt, screen tools, last 3 messag
     setDesktop(null);
   }
 });
+
+test('desktop: no settling pause after moving the mouse or waiting, the usual one after other actions', async () => {
+  const { desktop } = fakeMac({ elements: [SEND] });
+  desktop.settle = 300;
+  await desktop.look();
+  const timed = async (args) => {
+    const t = Date.now();
+    await desktop.act(args);
+    return Date.now() - t;
+  };
+  assert.ok((await timed({ action: 'move', x: 100, y: 100 })) < 250, 'a move is looked at right away');
+  assert.ok((await timed({ steps: [{ action: 'press', keys: 'cmd+t' }, { action: 'wait', seconds: 0.1 }] })) < 250 + 150 + 100, 'a batch ending in a wait has no pause on top');
+  assert.ok((await timed({ action: 'press', keys: 'cmd+t' })) >= 300, 'a key press still waits for the screen');
+});

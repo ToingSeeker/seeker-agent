@@ -417,7 +417,7 @@ export class Desktop {
     const steps = batchOf(args);
     if (!steps) {
       const said = await this.#step(args, signal);
-      if (this.settle) await new Promise((resolve) => setTimeout(resolve, this.settle));
+      await this.#settle(args);
       const after = await this.look({ elements: args.look_elements !== false });
       return { ...after, output: `Done: ${said}. The screen now:\n${after.output}`, note: said };
     }
@@ -448,10 +448,21 @@ export class Desktop {
       }
       if (i < steps.length - 1) await new Promise((resolve) => setTimeout(resolve, step.action === 'open' ? OPEN_MS : STEP_MS));
     }
-    if (this.settle) await new Promise((resolve) => setTimeout(resolve, this.settle));
+    await this.#settle(steps[done.length - 1]);
     const after = await this.look({ elements: args.look_elements !== false });
     const said = done.join(', ');
     return { ...after, output: `Done: ${said}.${stopped ? ` ${stopped}` : ''} The screen now:\n${after.output}`, note: `${done.length}/${steps.length} steps${stopped ? ' (stopped)' : ''}` };
+  }
+
+  /**
+   * The pause before the look that follows an action, for the screen to catch up. None after moving the mouse
+   * (nothing on screen changes; the pointer is not in the picture) or after a wait, which was the pause.
+   * (Waiting until the picture changes instead was measured and left out: a screenshot alone takes ~270 ms, and
+   * the whole screen never stays the same, since SEEKER's own terminal and the clock are in it.)
+   */
+  async #settle(last) {
+    if (!this.settle || ['move', 'wait'].includes(String(last?.action ?? ''))) return;
+    await new Promise((resolve) => setTimeout(resolve, this.settle));
   }
 
   /** Does one action. Returns what was done, in a few words. */
