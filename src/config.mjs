@@ -104,6 +104,10 @@ export const DEFAULTS = {
   // /dive (src/dive.mjs): the mode used when none is named, and how many screen actions one message may take.
   diveMode: 'drive',
   diveMaxSteps: 30,
+  // The model a dive's messages run on ('' for the conversation's own), as "model" or "provider:model"; and
+  // whether a dive's requests are lean: a short prompt, only the screen tools and the last few messages.
+  diveModel: '',
+  diveLean: true,
   // A dive's voice (src/dive-voice.mjs): off, speak (replies read aloud), listen (the Mac's microphone), or on (both);
   // and the voice that reads: a macOS `say` voice name, an Azure voice name, or '' for the system voice.
   diveVoice: 'off',
@@ -163,6 +167,8 @@ export const SETTINGS = {
   desktop: { parse: bool, help: "let SEEKER see and use this Mac's screen, mouse and keyboard (macOS; needs Screen Recording + Accessibility)", terminalOnly: true },
   diveMode: { parse: (v) => (['dry-run', 'guide', 'drive'].includes(v.toLowerCase()) ? v.toLowerCase() : undefined), help: '/dive without a mode: dry-run (only write the steps), guide (point, you click) or drive (do it)', terminalOnly: true },
   diveMaxSteps: { parse: int(1), help: 'screen actions /dive may take per message before it stops and reports', terminalOnly: true },
+  diveModel: { parse: (v) => (['same', 'none', 'off', '-'].includes(v.toLowerCase()) ? '' : v), help: 'model for dive steps, e.g. a small fast vision model: "model" or "provider:model" ("same" to clear)', terminalOnly: true },
+  diveLean: { parse: bool, help: 'dive requests carry a short prompt, only the screen tools and the last 3 messages (no skills or memory): faster steps', terminalOnly: true },
   diveVoice: { parse: (v) => (['off', 'speak', 'listen', 'on'].includes(v.toLowerCase()) ? v.toLowerCase() : undefined), help: "every dive's voice: speak (read replies aloud), listen (on the Mac's mic), on (both) or off", terminalOnly: true },
   diveSayVoice: { parse: (v) => (['', 'default', 'none', '-'].includes(v.trim().toLowerCase()) ? '' : /^[\w .()'-]{1,80}$/.test(v.trim()) ? v.trim() : undefined), help: 'voice that reads dive replies: a macOS voice (say -v ?), an Azure voice (id-ID-ArdiNeural), or "default"', terminalOnly: true },
   diveHotkey: { parse: parseHotkeySetting, help: 'pressed in any app during a dive: stops the step and brings SEEKER back, e.g. ctrl+option+d, cmd+shift+f12 or f19 ("off" for none)', terminalOnly: true },

@@ -74,6 +74,32 @@ export function diveNote(dive) {
     .join(' ');
 }
 
+/** How many of the user's messages a lean dive request carries (diveLean), with everything after the oldest. */
+export const DIVE_TURNS = 3;
+
+/**
+ * The system prompt of a lean dive request (the diveLean setting): only what working the screen needs. Skills,
+ * memory, project instructions and the coding rules are left out, since every token of them is read again for
+ * every step; the dive's own rules come with each message (diveNote).
+ */
+export function diveSystem({ model, provider = { label: 'Ollama', local: true }, platform = process.platform } = {}) {
+  const where = provider.local ? `You run on the user's own machine through ${provider.label} (model: ${model}).` : `You are powered by ${model} through ${provider.label}; the tools run on the user's own machine.`;
+  return [
+    `You are SEEKER, working on the user's Mac screen for them with two tools: screen_look (a picture of the screen and the front window's numbered controls) and screen_act (the mouse and keyboard). ${where}`,
+    '- Reply in the language the user writes in (Indonesian in, Indonesian out).',
+    '- Be quick and brief: act, do not describe what you would do. Between actions write at most one short sentence; no preamble.',
+    '- Batch the actions you can already predict as steps of one screen_act; look again only when you must see the result.',
+    `- Platform: ${platform}. Today: ${new Date().toISOString().slice(0, 10)}.`,
+  ].join('\n');
+}
+
+/** The last `turns` user messages of a conversation and everything after the oldest of them (all of it when shorter). */
+export function recentTurns(messages, turns = DIVE_TURNS) {
+  let seen = 0;
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i]?.role === 'user' && ++seen === turns) return messages.slice(i);
+  return messages;
+}
+
 /** The first message of a dive. */
 export const divePrompt = (task) => `Dive task: ${task}`;
 

@@ -258,6 +258,13 @@ guide every action but pointing, whatever the approval mode. In drive one messag
 Each dive message goes to the model with the screen already looked at (through the same check as the model's
 own `screen_look`), so its first reply can act instead of asking to look; a look reads the window's controls
 while the screenshot is being taken.
+
+**Faster steps.** A dive's requests are lean by default (`diveLean`): a short prompt, only the two screen tools
+and the last 3 messages, without skills, memory or project instructions — about a quarter of the full request.
+`diveModel` runs a dive's messages on another model, such as a small fast one that can see images
+(`claude-haiku-5-5`, or `provider:model`); the conversation's own model comes back when the message ends, and a
+model that cannot see or call tools is not switched to.
+
 Dive works with the Claude Code engine too: the screen tools are lent to it through SEEKER's own tool server
 and pass the same checks (there the model takes the first look itself). `/dive` is not available from the phone.
 
