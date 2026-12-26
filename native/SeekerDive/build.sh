@@ -44,7 +44,21 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - --identifier dev.seeker.dive "$APP"
+# macOS keeps Screen Recording and Accessibility grants against the app's designated requirement. An ad hoc
+# signature's requirement is its cdhash, which changes on every build, so each rebuild silently loses the grants
+# (System Settings still shows the toggle on). A real certificate gives a requirement that survives rebuilds:
+# SEEKER_DIVE_SIGN_IDENTITY if set, else the first "Apple Development" identity in the keychain, else ad hoc.
+IDENTITY="${SEEKER_DIVE_SIGN_IDENTITY:-}"
+if [[ -z "$IDENTITY" ]]; then
+  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development: / {print $2; exit}')"
+fi
+if [[ -n "$IDENTITY" ]]; then
+  codesign --force --sign "$IDENTITY" --identifier dev.seeker.dive "$APP"
+else
+  echo "warning: no code signing identity found; signing ad hoc, so macOS forgets Screen Recording and" >&2
+  echo "         Accessibility after every rebuild. Set SEEKER_DIVE_SIGN_IDENTITY to keep them." >&2
+  codesign --force --sign - --identifier dev.seeker.dive "$APP"
+fi
 codesign --verify --verbose=1 "$APP"
 echo "Built $APP"
 
