@@ -8,8 +8,11 @@
 //                 Pause and Resume, the composer (a new instruction when idle, a steer while working), the mode,
 //                 and a lost connection (the dive ends: the legacy engine is never put in its place mid-dive)
 //
-// Steering: a steer raises the intent revision first, so any action already planned for the old
+// Steering (V3-03): a steer raises the intent revision first, so any action already planned for the old
 // instruction is refused by the companion, then reaches the model at its next step.
+import { interactionLabel } from './capabilities.mjs';
+import { earlyAction, routeInstruction } from './router.mjs';
+import { DiveSession, stateLabel } from './session.mjs';
 import { telemetry } from './telemetry.mjs';
 
 const METRIC_SPANS = { capture: 'capture', ax: 'ax', model: 'model', input: 'dispatch', verify: 'verify' };
@@ -32,8 +35,13 @@ export function attachNativeBridge({ desktop, permissions, config = {}, agent = 
   const backend = desktop.backend;
   let revision = backend?.revision ?? 0;
   let paused = false;
-  const pause = () => {
+  // The dive's task state (§9), shown in the app: moves that the state model does not allow are simply not made.
+  const session = new DiveSession();
+  session.move('Preparing');
+  session.move('Listening');
+  const pause = (reason) => {
     paused = true;
+    session.move('Paused', reason);
   };
   const waiting = new Map(); // approvalId → resolve
   let approvals = 0;
@@ -64,6 +72,7 @@ export function attachNativeBridge({ desktop, permissions, config = {}, agent = 
     // Resuming is explicit and starts a new revision: nothing planned before the pause runs after it.
     await bump();
     paused = false;
+    session.move('Planning');
     await client.request('session.resume', { intentRevision: revision }).catch(() => {});
     ui?.notice?.('  Resumed from the Seeker Dive app.');
   });
@@ -80,6 +89,7 @@ export function attachNativeBridge({ desktop, permissions, config = {}, agent = 
     await bump();
     if (paused) {
       paused = false;
+      session.move('Planning');
       await client.request('session.resume', { intentRevision: revision }).catch(() => {});
     }
     hooks.inject?.(String(text).trim());
@@ -91,6 +101,35 @@ export function attachNativeBridge({ desktop, permissions, config = {}, agent = 
     telemetry()?.event('steer', 'Instruction changed');
     hooks.steer?.(String(text).trim());
   });
+  // The app's on-device speech (V3-01/V3-10): partial words are shown as they come and cut SEEKER's own voice off
+  // (barge-in, V3-03); a low-risk reversible command may start before the sentence ends (V3-07); the final words
+  // are a new instruction — a steer when SEEKER is working, which raises the revision first.
+  let earlyDone = null;
+  on('speech.partial', ({ text } = {}) => {
+    if (!String(text ?? '').trim()) return;
+    client.notify('ui.transcript', { partial: String(text) });
+    hooks.bargeIn?.();
+    if (!earlyDone && permissions.dive) {
+      const action = earlyAction(text, { mode: permissions.dive.mode });
+      if (action) {
+        earlyDone = action;
+        hooks.early?.(action);
+      }
+    }
+  });
+  on('speech.final', async ({ text } = {}) => {
+    const said = String(text ?? '').trim();
+    const early = earlyDone;
+    earlyDone = null;
+    if (!said) return;
+    client.notify('ui.transcript', { final: said });
+    // Already done from the partial words: not done twice.
+    const routed = routeInstruction(said, { mode: permissions.dive?.mode });
+    if (early && routed.route === 'local' && routed.action.action === early.action && routed.action.dy === early.dy) return;
+    await bump();
+    hooks.heard?.(said);
+  });
+  on('speech.error', ({ message } = {}) => ui?.warn?.(`  Listening in the Seeker Dive app: ${message}`));
   on('approval.decision', ({ approvalId, approved } = {}) => {
     const resolve = waiting.get(approvalId);
     if (!resolve) return;
@@ -134,14 +173,27 @@ export function attachNativeBridge({ desktop, permissions, config = {}, agent = 
     get paused() {
       return paused;
     },
+    session,
     get revision() {
       return revision;
+    },
+    listening: false,
+    /** Turns the app's microphone on or off for the dive (on-device speech; nothing is recorded to disk). */
+    async listen(on, locale = 'id-ID') {
+      const res = await client.request('audio.listen', { on: Boolean(on), locale }, { timeoutMs: 15_000 });
+      this.listening = Boolean(res?.listening ?? on);
+      return this.listening;
     },
     /** What the dive is doing, for the command center. */
     show(text, tone = 'work') {
       const dive = permissions.dive;
       if (!dive) return;
-      client.notify('ui.status', { text: String(text ?? '').slice(0, 140), tone, mode: dive.mode, actions: dive.actions, maxSteps: dive.maxSteps, model: String(config.diveModel || agent?.model || ''), provider: agent?.provider?.label ?? '' });
+      if (!paused) {
+        if (tone === 'ask') session.move('AwaitingApproval');
+        else if (tone === 'work') session.move(/^Thinking/.test(String(text)) ? 'Planning' : session.state === 'Listening' ? 'Planning' : 'Executing') || session.move('Planning');
+        else if (tone === 'idle' || tone === 'listen') session.move('Listening') || (session.move('Verifying') && session.move('Listening'));
+      }
+      client.notify('ui.status', { text: String(text ?? '').slice(0, 140), tone, interaction: interactionLabel(agent?.provider?.id).label, state: stateLabel(session.state), mode: dive.mode, actions: dive.actions, maxSteps: dive.maxSteps, model: String(config.diveModel || agent?.model || ''), provider: agent?.provider?.label ?? '' });
     },
     /**
      * A question in the dive: asked in the terminal (`terminalAsk`) and on the app's approval card at once;

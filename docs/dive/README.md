@@ -55,3 +55,13 @@ is capped at the legacy 400 ms pause (never slower than legacy, not faster there
 
 Not done: Developer ID signing and notarization (the build is ad-hoc signed), a supported-macOS audit beyond the
 reference Mac.
+
+## V3 — realtime interaction
+
+Built: task state model and intent revisions (`src/dive/session.mjs`), router (`router.mjs`), capability registry
+with truthful labels (`capabilities.mjs`), profiles and spend cap, single input writer, on-device speech with
+barge-in, early reversible actions and steering (`native-bridge.mjs`); tests in `test/dive-realtime.test.mjs`.
+
+Not done: full-duplex provider adapters (OpenAI Realtime, Gemini Live, Responses WebSocket). This machine has no
+key for them, so nothing could be verified; every dive is labelled Turn-based. The V3 release gate ("continuous
+interaction with at least one real-time provider") is therefore **not met**.

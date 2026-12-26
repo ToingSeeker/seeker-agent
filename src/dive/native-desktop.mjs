@@ -4,7 +4,8 @@
 //
 //   info      state.get (screen, mouse, front app) and ax.snapshot (focused window's controls, from a cache the
 //             companion keeps current with AXObserver), asked at the same time
-//   capture   capture.frame: the newest ScreenCaptureKit frame, already in memory, as JPEG
+//   capture   capture.frame: the newest ScreenCaptureKit frame, already in memory, as JPEG. A look that finds no
+//             new frame since the picture the model was sent this message sends no picture (V3-05)
 //   dispatch  input.act: one typed step with an action id and the intent revision; the companion checks again
 //             that the session is not paused, the user has not taken over and the revision still holds (V2-06)
 //   settle    wait.until: until the screen is still (or the app opened is in front), bounded (V2-07)
@@ -59,6 +60,9 @@ export class NativeBackend {
     this.sessionId = sessionId;
     this.revision = 0;
     this.seq = 0;
+    this.sentFrame = null; // the newest frame the model has been sent this message
+    this.last = null; // that frame's size, for a look that finds nothing new
+    this.writer = Promise.resolve(); // one physical-input writer (V3-08): steps from a turn and an instant command never interleave
   }
 
   async info({ elements = false, focus = false, max = 150, axMs = 3000 } = {}) {
@@ -92,7 +96,7 @@ export class NativeBackend {
     const t = telemetry();
     const end = t?.start('capture');
     const frame = this.client
-      .request('capture.frame', { maxSide, quality: 0.7, ...(zoom && { zoom }) })
+      .request('capture.frame', { maxSide, quality: 0.7, ...(zoom && { zoom }), ...(!zoom && this.sentFrame !== null && { ifChangedSince: this.sentFrame }) })
       .then((v) => (end?.(), v))
       .catch((err) => {
         end?.({ error: true });
@@ -102,16 +106,30 @@ export class NativeBackend {
     if (read.status === 'rejected') throw read.reason;
     if (took.status === 'rejected') throw took.reason;
     const f = took.value;
+    if (!zoom && f.changed === false && !f.jpeg && this.last) {
+      t?.count('framesUnchanged');
+      return { info: read.value, shot: { ...this.last, unchanged: true } };
+    }
     if (!f.jpeg) throw new ToolError('The Seeker Dive app sent no picture.');
     const bytes = Math.floor((f.jpeg.length * 3) / 4);
     t?.count('screenshots');
     t?.count('imageBytes', bytes);
     if (Number.isFinite(f.ageMs)) t?.record('frameAge', f.ageMs);
     const shot = { scale: f.scale, width: f.width, height: f.height, image: { name: zoom ? 'screen-zoom.jpg' : 'screen.jpg', mime: 'image/jpeg', data: f.jpeg }, bytes, frameId: f.frameId };
+    if (!zoom) {
+      this.sentFrame = f.frameId ?? null;
+      this.last = { scale: f.scale, width: f.width, height: f.height, image: shot.image, bytes };
+    }
     return { info: read.value, shot };
   }
 
-  async dispatch(step, { expect } = {}) {
+  dispatch(step, opts = {}) {
+    const run = this.writer.then(() => this.#dispatch(step, opts));
+    this.writer = run.catch(() => {});
+    return run;
+  }
+
+  async #dispatch(step, { expect } = {}) {
     // Where the agent is about to act, shown on screen (UX-05); a pointing move in guide mode is the guide's arrow.
     if (step.x !== undefined && ['click', 'move', 'drag'].includes(step.kind)) this.client.notify('ui.highlight', { x: step.x - 18, y: step.y - 18, w: 36, h: 36, label: step.kind === 'move' ? 'Here' : step.kind, kind: step.kind === 'move' ? 'guide' : 'target', ttlMs: 1500 });
     try {
@@ -133,7 +151,12 @@ export class NativeBackend {
     }
   }
 
-  /** The user's instruction changed: actions planned for the old one are refused by the companion. */
+  /** A new message to the model: the next look sends a picture again, whatever changed. */
+  newTurn() {
+    this.sentFrame = null;
+  }
+
+  /** The user's instruction changed (V3-03): actions planned for the old one are refused by the companion. */
   async setRevision(revision) {
     this.revision = revision;
     await this.client.request('session.intent', { intentRevision: revision }).catch(() => {});
@@ -164,6 +187,7 @@ export const NativeDesktop = {
     const desktop = new Desktop({ backend, settle: config.diveSettleMs ?? 400 });
     desktop.client = client;
     desktop.close = () => backend.close();
+    desktop.newTurn = () => backend.newTurn();
     return desktop;
   },
 };

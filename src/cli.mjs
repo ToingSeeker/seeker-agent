@@ -529,6 +529,9 @@ export async function main(argv) {
               ui.notice(`  ${message}`);
             },
             inject: (text) => (agent.busy ? agent.steer(text) : term.inject({ voice: text, from: 'native' }) || term.typeIn(text)),
+            heard: (text) => (agent.busy ? agent.steer(text) : term.inject({ voice: text }) || term.typeIn(text)),
+            bargeIn: () => narrator?.stop(),
+            early: (action) => !agent.busy && agent.runInstant(action).catch(() => false),
             steer: (text) => (agent.busy ? agent.steer(text) : term.inject({ voice: text, from: 'native' }) || term.typeIn(text)),
             ended: async (reason) => {
               ui.warn(`  ${reason}`);
@@ -541,6 +544,10 @@ export async function main(argv) {
           },
         });
         nativeBridge.desktop = screenNow;
+        // A dive that listens hears through the app's on-device speech, all the time, instead of ffmpeg between turns.
+        if (permissions.dive.voice?.listen) {
+          nativeBridge.listen(true).catch((err) => ui.warn(`  The Seeker Dive app could not listen (${err.message}); listening goes on in the terminal between turns.`));
+        }
       }
       return;
     }
@@ -767,6 +774,8 @@ export async function main(argv) {
   // `typed` is set for what the user wrote themself: only that text has its @ references expanded.
   const turn = async (text, { images = [], typed = false } = {}) => {
     syncDive(); // a /dive just started, or its settings changed
+    // A long or multi-step dive task is planned by the conversation's own model (src/dive/router.mjs).
+    if (permissions.dive) agent.diveRoute = (await import('./dive/router.mjs')).routeInstruction(text, { mode: permissions.dive.mode }).route;
     if (permissions.dive?.voice?.speak && process.platform === 'darwin' && !narrator) {
       const { Narrator } = await import('./dive-voice.mjs');
       narrator = new Narrator({
@@ -901,7 +910,9 @@ export async function main(argv) {
     const dive = permissions.dive;
     if (!dive?.voice?.speak && !dive?.voice?.listen) return null;
     const { voiceRound } = await import('./dive-voice.mjs');
-    const round = voiceRound({ dive, reply: lastReply(), spoken: spokenReply, narrator, config, term, ui, isCurrent: () => permissions.dive === dive });
+    // The app already listens all the time on the native engine: the round only reads the reply aloud.
+    const voice = nativeBridge?.listening ? { ...dive.voice, listen: false } : dive.voice;
+    const round = voiceRound({ dive: { ...dive, voice }, reply: lastReply(), spoken: spokenReply, narrator, config, term, ui, isCurrent: () => permissions.dive === dive });
     spokenReply = round.spoken;
     return round.controller;
   };
@@ -916,17 +927,23 @@ export async function main(argv) {
     if (input === null) break;
     if (typeof input === 'object' && typeof input.voice === 'string') {
       // Heard on the Mac's microphone (or typed in the Seeker Dive app) in a dive: words for the model, never a
-      // /command or a `!` line.
-      const { instantAction, isStopCommand } = await import('./dive-voice.mjs');
+      // /command or a `!` line. Where they go is decided first (src/dive/router.mjs).
+      const { routeInstruction } = await import('./dive/router.mjs');
       ui.userEcho(`${input.from === 'native' ? '(Seeker Dive)' : '(voice)'} ${input.voice}`);
-      if (isStopCommand(input.voice)) {
+      const routed = routeInstruction(input.voice, { mode: permissions.dive?.mode });
+      if (routed.route === 'stop') {
         await runCommand('/dive off', { agent, ui, term, config, permissions, session, hub, mods, autonomy: getAutonomy }).catch((err) => ui.error(`  ${err.message}`));
+        continue;
+      }
+      // An explicit hand-off to the coding agent ("code: …"): the dive ends and the task is asked as usual.
+      if (routed.route === 'coding') {
+        await runCommand('/dive off', { agent, ui, term, config, permissions, session, hub, mods, autonomy: getAutonomy }).catch((err) => ui.error(`  ${err.message}`));
+        await turn(routed.task);
         continue;
       }
       // A short command ("scroll down", "tab baru", "open Safari") is done at once, without the model; one
       // that is refused or fails goes to the model as words.
-      const instant = permissions.dive?.mode === 'drive' ? instantAction(input.voice) : null;
-      if (instant && (await agent.runInstant(instant).catch(() => false))) continue;
+      if (routed.route === 'local' && (await agent.runInstant(routed.action).catch(() => false))) continue;
       await turn(input.voice);
       await pursueGoal();
       continue;
