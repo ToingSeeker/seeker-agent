@@ -670,6 +670,17 @@ export async function runCommand(input, ctx) {
       if (permissions.dive) endDive(permissions, config);
       permissions.dive = newDive(mode, config.diveMaxSteps ?? 30, voiceOf(config.diveVoice));
       beginDive(permissions.dive, { config, agent });
+      // The engine that sees and drives the screen (diveEngine, src/dive/engine.mjs): chosen once, for the whole dive.
+      if ((config.diveEngine ?? 'legacy') !== 'legacy') {
+        const { useEngine } = await import('./dive/engine.mjs');
+        try {
+          const { notice } = await useEngine(config, { mode });
+          if (notice) ui.warn(`  ${notice}`);
+        } catch (err) {
+          endDive(permissions, config);
+          return ui.warn(`  The native dive engine could not start: ${err.message}. Set diveEngine to auto or legacy in /config to dive without it.`);
+        }
+      }
       ui.screen?.render();
       const { parseHotkey } = await import('./dive-overlay.mjs');
       const hotkey = config.diveHotkey === 'off' ? null : parseHotkey(config.diveHotkey ?? 'ctrl+option+d');

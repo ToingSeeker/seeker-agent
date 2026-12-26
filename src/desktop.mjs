@@ -253,7 +253,11 @@ const ROLE_NAMES = { AXButton: 'button', AXCheckBox: 'checkbox', AXRadioButton: 
  * the last action left the mouse.
  */
 export class Desktop {
-  constructor({ osa = runJxa, exec = runProgram, tmpdir = os.tmpdir(), maxSide = MAX_SIDE, settle = SETTLE_MS, axMs = AX_MS, platform = process.platform } = {}) {
+  constructor({ osa = runJxa, exec = runProgram, tmpdir = os.tmpdir(), maxSide = MAX_SIDE, settle = SETTLE_MS, axMs = AX_MS, platform = process.platform, backend = null } = {}) {
+    // Another way to see and drive the screen (src/dive/native-desktop.mjs): info(opts), capture({ info, zoom,
+    // maxSide }), dispatch(step, { expect }) and settle(action, ms). Every check here applies to it unchanged.
+    this.backend = backend;
+    this.engine = backend ? 'native' : 'legacy';
     this.osa = osa;
     this.axMs = axMs;
     this.exec = exec;
@@ -266,6 +270,7 @@ export class Desktop {
   }
 
   async #info(opts = {}) {
+    if (this.backend) return this.backend.info({ max: MAX_ELEMENTS, axMs: this.axMs, ...opts });
     let text;
     // Reading the controls is bounded (V1-05): the walk itself stops at its budget, and osascript is stopped a
     // little after that, so a hung app cannot hold the look up.
@@ -295,6 +300,7 @@ export class Desktop {
    * shrinking the picture waits for it, since that needs the display's size. Returns { info, shot }.
    */
   async #capture(info, zoom = null) {
+    if (this.backend) return this.backend.capture({ info, zoom, maxSide: this.maxSide });
     const dir = fs.mkdtempSync(path.join(this.tmpdir, 'seeker-screen-'));
     const raw = path.join(dir, 'raw.png');
     const out = path.join(dir, 'screen.jpg');
@@ -470,7 +476,7 @@ export class Desktop {
     const done = [];
     let stopped = null;
     for (const [i, step] of steps.entries()) {
-      // Stopped between steps (Esc, the hotkey): the rest is not done, and the result says so —
+      // Stopped between steps (Esc, the hotkey, the native Stop): the rest is not done, and the result says so —
       // it is never reported as the batch done (V1-07).
       if (signal?.aborted) throw new ToolError(`Stopped by the user after ${done.length} of ${steps.length} steps${done.length ? ` (${done.join(', ')})` : ''}. The rest was not done.`);
       try {
@@ -493,7 +499,10 @@ export class Desktop {
         stopped = `Step ${i + 1} not done: ${err.message}`;
         break;
       }
-      if (i < steps.length - 1) await pause(step.action === 'open' ? OPEN_MS : STEP_MS, signal);
+      if (i < steps.length - 1) {
+        if (this.backend) await this.backend.settle(step, step.action === 'open' ? OPEN_MS : STEP_MS);
+        else await pause(step.action === 'open' ? OPEN_MS : STEP_MS, signal);
+      }
     }
     if (signal?.aborted) throw new ToolError(`Stopped by the user after ${done.length} of ${steps.length} steps (${done.join(', ')}). The rest was not done.`);
     await this.#settle(steps[done.length - 1]);
@@ -511,7 +520,10 @@ export class Desktop {
   async #settle(last) {
     if (!this.settle || ['move', 'wait'].includes(String(last?.action ?? ''))) return;
     const end = telemetry()?.start('wait');
-    await new Promise((resolve) => setTimeout(resolve, this.settle));
+    // The native engine waits for the screen to settle (or the app to come forward) instead of a fixed pause,
+    // bounded by a timeout (PRD V2-07).
+    if (this.backend) await this.backend.settle(last, this.settle);
+    else await new Promise((resolve) => setTimeout(resolve, this.settle));
     end?.();
   }
 
@@ -614,10 +626,11 @@ export class Desktop {
       const t = telemetry();
       const end = t?.start('dispatch');
       try {
-        done = JSON.parse(await this.osa(ACT_SCRIPT, { ...step, expect: this.mouse }));
+        done = this.backend ? await this.backend.dispatch(step, { expect: this.mouse }) : JSON.parse(await this.osa(ACT_SCRIPT, { ...step, expect: this.mouse }));
         end?.();
       } catch (err) {
         end?.({ error: true });
+        if (err instanceof ToolError) throw err;
         throw new ToolError(`The action failed: ${err.message}. SEEKER's terminal app needs Accessibility (System Settings → Privacy & Security → Accessibility).`);
       }
       if (done.moved) {

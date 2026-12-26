@@ -148,6 +148,8 @@ export function endDive(permissions, config = {}, { home = HOME_DIR } = {}) {
   const dive = permissions.dive;
   permissions.dive = null;
   if (!dive) return null;
+  // The native engine's session ends with the dive (capture, input lease and audio stop in the companion).
+  import('./dive/engine.mjs').then((m) => m.releaseEngine()).catch(() => {});
   const t = telemetry();
   const outcome = t?.lastTurn === 'cancelled' ? 'stopped' : t?.lastTurn === 'error' ? 'error' : 'completed';
   return finishTelemetry({ outcome, save: config.diveMetrics !== false, file: metricsFile(home), extra: { actions: dive.actions } });
