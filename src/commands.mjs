@@ -662,14 +662,37 @@ export async function runCommand(input, ctx) {
         const t = telemetry();
         return ui.notice(`  Dive on (${describeDive(permissions.dive)}).\n  Timings: ${t ? describeTimings(t.summary()) : 'not measured'}`);
       }
+      // Recipes, preferences, the audit and the display (V4): src/dive/recipes.mjs, memory.mjs, audit.mjs.
+      const handled = await diveExtras(word, rest, { agent, ui, config, permissions, arg });
+      if (handled !== undefined) return handled;
       const { mode, task } = parseDive(arg, config.diveMode);
       if (!task) return ui.notice(permissions.dive ? `  Dive on (${describeDive(permissions.dive)}).\n${DIVE_HELP}` : DIVE_HELP);
       if (!desktopEnabled({ desktop: true })) return ui.warn('  /dive works on macOS only.');
       if (!agent.caps.vision && !agent.provider.ownTools) return ui.warn(`  ${agent.model} cannot see images, so it cannot look at the screen. Switch to a vision model with /model.`);
       if (permissions.planning) return ui.warn('  Plan mode is on: /plan off first, or use /dive dry-run, which only writes the steps.');
+      {
+        // The local profile never puts a dive's screen in front of a cloud model (V3-09).
+        const { profileRefusal } = await import('./dive/capabilities.mjs');
+        const { providerDefs } = await import('./providers.mjs');
+        const prefix = String(config.diveModel ?? '').includes(':') ? String(config.diveModel).split(':')[0] : null;
+        const diveProvider = prefix ? providerDefs(config).find((p) => p.id === prefix) ?? null : null;
+        const refused = profileRefusal(config.diveProfile ?? 'balanced', { provider: agent.provider, diveProvider });
+        if (refused) return ui.warn(`  ${refused}`);
+      }
       if (permissions.dive) endDive(permissions, config);
       permissions.dive = newDive(mode, config.diveMaxSteps ?? 30, voiceOf(config.diveVoice));
       beginDive(permissions.dive, { config, agent });
+      // The engine that sees and drives the screen (diveEngine, src/dive/engine.mjs): chosen once, for the whole dive.
+      if ((config.diveEngine ?? 'legacy') !== 'legacy') {
+        const { useEngine } = await import('./dive/engine.mjs');
+        try {
+          const { notice } = await useEngine(config, { mode });
+          if (notice) ui.warn(`  ${notice}`);
+        } catch (err) {
+          endDive(permissions, config);
+          return ui.warn(`  The native dive engine could not start: ${err.message}. Set diveEngine to auto or legacy in /config to dive without it.`);
+        }
+      }
       ui.screen?.render();
       const { parseHotkey } = await import('./dive-overlay.mjs');
       const hotkey = config.diveHotkey === 'off' ? null : parseHotkey(config.diveHotkey ?? 'ctrl+option+d');
@@ -1195,6 +1218,120 @@ const PHONE_ELSEWHERE = {
   new: 'Type /new on its own.',
   clear: 'Type /new on its own.',
 };
+/**
+ * The /dive words that are not a task (PRD V4): recipe, recipes, prefer, prefs, forget, audit, export, display, remote.
+ * Returns undefined when `word` is none of them, so the words are a task after all.
+ */
+async function diveExtras(word, rest, { agent, ui, config, permissions }) {
+  const { HOME_DIR } = await import('./config.mjs');
+  if (word === 'recipes' && rest.length === 1) {
+    const { listRecipes } = await import('./dive/recipes.mjs');
+    const names = listRecipes(HOME_DIR);
+    return ui.notice(names.length ? `  Recipes: ${names.join(', ')}. /dive recipe run <name> runs one.` : '  No recipes yet. After a dive, /dive recipe draft shows its steps as one.');
+  }
+  if (word === 'recipe') {
+    const R = await import('./dive/recipes.mjs');
+    const { desktop } = await import('./desktop.mjs');
+    const sub = (rest[1] ?? '').toLowerCase();
+    const name = rest[2];
+    if (sub === 'draft' || sub === 'save') {
+      const keepText = rest.includes('--keep-text');
+      const { recipe, skipped } = R.draftRecipe(desktop().history ?? [], { name: sub === 'save' ? name : 'draft', keepText, app: desktop().last?.app ?? '' });
+      if (!recipe.steps.length) return ui.notice('  Nothing to make a recipe of: no steps were done in this session.');
+      const review = `${R.describeRecipe(recipe)}${recipe.params.length ? `\n  Parameters: ${recipe.params.map((p) => p.name).join(', ')} (typed text is not stored; add --keep-text to keep it)` : ''}${skipped.length ? `\n  Left out: ${skipped.join('; ')}` : ''}`;
+      if (sub === 'draft') return ui.notice(`  Draft recipe (not saved):\n${review.replace(/^/gm, '  ')}\n  Save it with /dive recipe save <name>.`);
+      try {
+        const file = R.saveRecipe(HOME_DIR, recipe);
+        return ui.notice(`  Saved recipe "${name}" (${file}):\n${review.replace(/^/gm, '  ')}`);
+      } catch (err) {
+        return ui.warn(`  ${err.message}`);
+      }
+    }
+    if (sub === 'show' || sub === 'delete') {
+      if (sub === 'delete') return ui.notice(R.deleteRecipe(HOME_DIR, name) ? `  Deleted recipe "${name}".` : `  There is no recipe "${name}".`);
+      try {
+        return ui.notice(`  ${name}:\n${R.describeRecipe(R.loadRecipe(HOME_DIR, name)).replace(/^/gm, '  ')}`);
+      } catch (err) {
+        return ui.warn(`  ${err.message}`);
+      }
+    }
+    if (sub === 'run') {
+      if (!permissions.dive || permissions.dive.mode !== 'drive') return ui.warn('  A recipe runs inside a drive dive: start one with /dive drive <what it is for> first.');
+      let recipe;
+      try {
+        recipe = R.loadRecipe(HOME_DIR, name);
+      } catch (err) {
+        return ui.warn(`  ${err.message}`);
+      }
+      const { DESKTOP_TOOLS } = await import('./desktop.mjs');
+      const tool = DESKTOP_TOOLS.find((t) => t.name === 'screen_act');
+      const controller = new AbortController();
+      agent.controller = controller;
+      try {
+        const result = await R.runRecipe(recipe, R.parseParams(rest.slice(3)), { desktop: desktop(), check: (args) => permissions.check(tool, args, { cwd: agent.cwd }), signal: controller.signal, onStep: (i, step) => ui.toolLine?.(`  ${i + 1}. ${R.describeRecipe({ steps: [step] }).replace(/^1\. /, '')}`) });
+        agent.pendingNotes.push(`[Between messages the user ran the dive recipe "${name}" (${result.done.length} of ${recipe.steps.length} steps${result.ok ? '' : `; stopped: ${result.stopped}`}). The screen has changed since your last look.]`);
+        return result.ok ? ui.notice(`  Recipe "${name}" done.`) : ui.warn(`  Recipe "${name}" stopped after ${result.done.length} of ${recipe.steps.length}: ${result.stopped}`);
+      } catch (err) {
+        return ui.warn(`  ${err.message}`);
+      } finally {
+        if (agent.controller === controller) agent.controller = null;
+      }
+    }
+    return ui.notice('  /dive recipe draft · save <name> [--keep-text] · run <name> [param=value …] · show <name> · delete <name> · /dive recipes');
+  }
+  if (word === 'prefer') {
+    const { addPref } = await import('./dive/memory.mjs');
+    try {
+      const list = addPref(HOME_DIR, rest.slice(1).join(' '));
+      return ui.notice(`  Remembered for every dive (${list.length} saved; /dive prefs lists them).`);
+    } catch (err) {
+      return ui.warn(`  ${err.message}`);
+    }
+  }
+  if (word === 'prefs' && rest.length === 1) {
+    const { loadPrefs } = await import('./dive/memory.mjs');
+    const list = loadPrefs(HOME_DIR);
+    return ui.notice(list.length ? list.map((p, i) => `  ${i + 1}. ${p.text}  (${p.at})`).join('\n') + '\n  /dive forget <n|all> deletes.' : '  No dive preferences saved. /dive prefer <text> saves one.');
+  }
+  if (word === 'forget' && rest.length === 2) {
+    const { forgetPref } = await import('./dive/memory.mjs');
+    const n = forgetPref(HOME_DIR, rest[1]);
+    return ui.notice(n ? `  Deleted ${n} preference${n > 1 ? 's' : ''}.` : '  No such preference. /dive prefs lists them.');
+  }
+  if ((word === 'audit' || word === 'export') && rest.length === 1) {
+    const { auditLines, exportDiagnostics, readRecords } = await import('./dive/audit.mjs');
+    const { metricsFile } = await import('./dive.mjs');
+    const path = await import('node:path');
+    const records = readRecords(metricsFile(HOME_DIR));
+    if (word === 'audit') return ui.notice(auditLines(records).map((l) => `  ${l}`).join('\n'));
+    if (!records.length) return ui.notice('  No dives recorded yet, so there is nothing to export.');
+    return ui.notice(`  Wrote ${exportDiagnostics(records, path.join(HOME_DIR, 'dive'))} (timings and outcomes only).`);
+  }
+  if (word === 'remote' && rest.length <= 2) {
+    // What a linked phone may do in this dive (V4-06/07), chosen at the Mac for this dive only (a phone cannot run
+    // /dive at all): off — no screenshots and no approving screen actions on the phone (the default); monitor —
+    // screenshot previews too; approve — and approving screen actions that carry no warning. A sensitive action
+    // (sends, deletes, pays…) is always approved here, at the Mac.
+    if (!permissions.dive) return ui.notice('  No dive is on. Start one, then /dive remote off|monitor|approve.');
+    if (rest.length === 1) return ui.notice(`  Phone in this dive: ${permissions.dive.remote ?? 'off'}. /dive remote off|monitor|approve.`);
+    const scope = rest[1].toLowerCase();
+    if (!['off', 'monitor', 'approve'].includes(scope)) return ui.warn('  /dive remote off|monitor|approve');
+    permissions.dive.remote = scope;
+    return ui.notice(`  Phone in this dive: ${scope === 'off' ? 'no screenshots, no approvals' : scope === 'monitor' ? 'screenshot previews, no approvals' : 'screenshot previews and approving actions without a warning (sensitive ones stay at the Mac)'}. Ends with the dive.`);
+  }
+  if (word === 'display' && rest.length <= 2) {
+    // Which display a native dive captures (V4-04): chosen here, never widened by itself.
+    if (rest.length === 1) return ui.notice(`  Dive display: ${config.diveDisplay ? `display ${config.diveDisplay}` : 'the main display'}. /dive display <id|main> changes it for the next dive (native engine).`);
+    const value = rest[1].toLowerCase() === 'main' ? '' : rest[1];
+    if (value && !/^\d{1,12}$/.test(value)) return ui.warn('  /dive display <display id|main>');
+    config.diveDisplay = value;
+    const { saveConfig } = await import('./config.mjs');
+    saveConfig({ diveDisplay: value });
+    return ui.notice(`  The next dive captures ${value ? `display ${value}` : 'the main display'}.`);
+  }
+  return undefined;
+}
+
 export const BUILT_IN = new Set(['help', '?', 'exit', 'quit', 'q', 'clear', 'new', 'compact', 'ctx', 'status', 'think', 'yolo', 'full', 'plan', 'context', 'usage', 'effort', 'sandbox', 'backend', 'agents', 'review', 'swarm', 'orch', 'orchestrate', 'init', 'paste', 'provider', 'model', 'key', 'resume', 'mcp', 'skill', 'skills', 'configure', 'settings', 'config', 'goal', 'loop', 'proactive', 'hb', 'heartbeat', 'cron', 'hooks', 'mods', 'undo', 'rollback', 'memory', 'curator', 'restart', 'dive']);
 
 /**

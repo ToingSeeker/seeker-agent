@@ -30,6 +30,9 @@ import { secretInCommand, secretKind } from './secrets.mjs';
 // (providers.claude-code.backgroundWait, in ms); and for it to go on once the last of them is done.
 const BACKGROUND_WAIT = 30 * 60_000;
 const QUIET_AFTER_TASK = 30_000;
+// An instruction sent this shortly before a result may not have reached Claude Code's queue yet: its turn is
+// waited for this long before the reply is called over.
+const STEER_SETTLE = 3_000;
 
 const MODELS = [
   { name: 'default', title: 'whatever Claude Code is set to use' },
@@ -217,12 +220,33 @@ export function claudeCodeProvider(def, config, deps = {}) {
     // The prompt goes in as a stream that stays open until Claude Code is really done. Given as plain text,
     // the SDK closes Claude Code's input at the first result, and a command it left running in the background
     // (a CI watch, a long build) then wakes it to a turn whose every approval fails with "Stream closed".
-    let closeInput;
-    const inputDone = new Promise((resolve) => (closeInput = resolve));
+    // The same stream carries instructions sent while it works (steer): written at priority 'next', Claude Code
+    // folds each into the running turn between its tool rounds instead of waiting for the turn to end.
+    const queued = [];
+    let closed = false;
+    let wakeInput = null;
+    let steeredAt = 0;
+    const closeInput = () => {
+      closed = true;
+      wakeInput?.();
+    };
     const input = (async function* () {
       yield { type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null };
-      await inputDone;
+      for (;;) {
+        while (queued.length) yield queued.shift();
+        if (closed) return;
+        await new Promise((resolve) => (wakeInput = resolve));
+        wakeInput = null;
+      }
     })();
+    const steer = (text) => {
+      if (closed || !String(text ?? '').trim()) return false;
+      queued.push({ type: 'user', message: { role: 'user', content: String(text) }, parent_tool_use_id: null, priority: 'next' });
+      steeredAt = Date.now();
+      wakeInput?.();
+      return true;
+    };
+    hooks.steerWith?.(steer);
     const background = new Set(); // tasks Claude Code started that have not reported back
     let waitTimer = null;
     const waitFor = (ms) => {
@@ -283,9 +307,16 @@ export function claudeCodeProvider(def, config, deps = {}) {
       for await (const event of query({ prompt: input, options })) {
         if (event.type === 'result') {
           result = event; // its usage counts the whole run so far
-          // Done, unless something it started is still running: then it is woken when that finishes.
-          if (!background.size || event.is_error) closeInput();
-          else waitFor(settings().backgroundWait ?? BACKGROUND_WAIT);
+          // Done, unless something it started is still running: then it is woken when that finishes. An
+          // instruction that came too late to be folded in is queued by Claude Code as a turn of its own, which
+          // is waited for too: queued_turn_count says so; one not yet read from this stream, or (from a Claude Code
+          // too old to say) one sent just before this result, may still be on its way.
+          const late = queued.length > 0 || (event.queued_turn_count === undefined && steeredAt && Date.now() - steeredAt < STEER_SETTLE);
+          if (event.is_error) closeInput();
+          else if (background.size) waitFor(settings().backgroundWait ?? BACKGROUND_WAIT);
+          else if ((event.queued_turn_count ?? 0) > 0) waitFor(QUIET_AFTER_TASK);
+          else if (late) waitFor(STEER_SETTLE);
+          else closeInput();
           continue;
         }
         if (event.type === 'system' && event.subtype === 'task_started') background.add(event.task_id);
@@ -329,6 +360,7 @@ export function claudeCodeProvider(def, config, deps = {}) {
     } finally {
       clearTimeout(waitTimer);
       closeInput();
+      hooks.steerWith?.(null);
       signal?.removeEventListener('abort', onAbort);
     }
 
@@ -366,6 +398,8 @@ export function claudeCodeProvider(def, config, deps = {}) {
       return MODELS;
     },
     describe: async () => ({ tools: true, thinking: true, context: def.context }),
+    // An instruction can be sent while it works (hooks.steerWith in chat).
+    steerable: true,
     chat,
   };
 }

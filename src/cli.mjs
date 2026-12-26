@@ -19,6 +19,9 @@ import { Session } from './session.mjs';
 import { McpHub, readServers } from './mcp.mjs';
 import { pickList } from './menu.mjs';
 import { TOOL_BY_NAME, stopAllProcesses } from './tools.mjs';
+import { desktop as screenDesktop } from './desktop.mjs';
+import { attachNativeBridge } from './dive/native-bridge.mjs';
+import { phoneMayApprove, phoneSeesScreen } from './dive.mjs';
 import { UI, gitInfo, tildify, truncate } from './ui.mjs';
 
 const USAGE = `SEEKER v${VERSION} — your local coding companion, running on Ollama
@@ -169,6 +172,19 @@ function permissionAsker(ui, term) {
 }
 
 export async function main(argv) {
+  // Started by the Seeker Dive app's Start Dive (src/dive/host.mjs): a dive with no terminal.
+  if (argv[0] === 'dive-host') {
+    const { runHost } = await import('./dive/host.mjs');
+    await runHost(argv.slice(1));
+    process.exit(0);
+  }
+  // The Seeker Dive app's Model picker (src/dive/models.mjs): one JSON line of the models it may offer.
+  if (argv[0] === 'dive-models') {
+    const { listDiveModels } = await import('./dive/models.mjs');
+    // Exit only once the line is out: the app reads it through a pipe, where an early exit cuts it short.
+    process.stdout.write(`${JSON.stringify(await listDiveModels(loadConfig()))}\n`, () => process.exit(0));
+    return;
+  }
   let opts;
   try {
     opts = parseArgs(argv);
@@ -479,19 +495,86 @@ export async function main(argv) {
   const port = term ? new TerminalLink({ info }) : null;
   const mirror = port ? new Workspace(port, cwd, { id: terminalId(cwd), terminal: true }) : null;
   let phoneAsker = null;
-  const permissions = new Permissions({ mode: config.permissionMode, cwd, ask: term ? eitherAsker(permissionAsker(ui, term), { port, term, ui, phone: (request) => phoneAsker?.(request) }) : null , autoLearn: config.autoLearn });
+  // In a dive the phone answers a screen action only when /dive remote allows it, and never a sensitive one.
+  const terminalAsker = term ? eitherAsker(permissionAsker(ui, term), { port, term, ui, phone: (request) => (phoneMayApprove(permissions.dive, request) ? phoneAsker?.(request) : null) }) : null;
+  // In a dive on the native engine a question is asked on the Seeker Dive app's approval card as well.
+  const permissions = new Permissions({ mode: config.permissionMode, cwd, ask: terminalAsker && ((request) => (nativeBridge && permissions.dive ? nativeBridge.ask(request, terminalAsker, () => term.cancelWait()) : terminalAsker(request))), autoLearn: config.autoLearn });
   if (opts.plan) permissions.planning = true;
   // A dive's overlay and hotkey (src/dive-overlay.mjs): a helper that runs while a dive is on, on a Mac. The
   // overlay hears of each step from the same calls the screen does.
   let diveOverlay = null;
   let diveStep = '';
   let diveVoiceController = null;
+  // On the native engine (diveEngine native/auto) the Seeker Dive app is the dive's face instead: status, approval
+  // cards, Stop, Pause, steer (src/dive/native-bridge.mjs).
+  let nativeBridge = null;
+  // An instruction from the Seeker Dive app that came while a step was running and stopped it: it is the next input.
+  let diveNext = null;
+  const stopTurn =() => (mirror ? mirror.stop() : agent.controller?.abort());
   const diveShow = (text, tone = 'work') => {
     const dive = permissions.dive;
+    if (dive && nativeBridge) return nativeBridge.show(text, tone);
     if (!dive || !diveOverlay?.running) return;
     diveOverlay.show(`Dive · ${dive.mode}${dive.mode === 'drive' ? ` ${dive.actions}/${dive.maxSteps}` : ''} · ${text}`, tone);
   };
   const syncDive = () => {
+    const screenNow = screenDesktop();
+    if (term && permissions.dive && screenNow.engine === 'native' && screenNow.client && !screenNow.client.closed) {
+      diveOverlay?.stop();
+      if (nativeBridge?.desktop !== screenNow) {
+        nativeBridge?.detach();
+        nativeBridge = attachNativeBridge({
+          desktop: screenNow,
+          permissions,
+          config,
+          agent,
+          ui,
+          summarize: ({ tool, args }) => String(TOOL_BY_NAME.get(tool?.name)?.summary?.(args) ?? ''),
+          hooks: {
+            stop: (message) => {
+              narrator?.stop();
+              if (agent.busy) {
+                stopTurn();
+                term.cancelWait();
+              } else diveVoiceController?.abort();
+              ui.notice(`  ${message}`);
+            },
+            // A correction (or what the provider cannot take mid-step): the step stops, the dive goes on.
+            interrupt: (reason) => {
+              narrator?.stop();
+              if (!agent.busy) return;
+              stopTurn();
+              term.cancelWait();
+              ui.notice(`  ${reason}: the step stopped, SEEKER goes on from what you said.`);
+            },
+            // The next instruction: into the waiting message box now, or run as soon as the stopped step has ended.
+            next: (text, { from } = {}) => {
+              const value = { voice: text, ...(from === 'native' ? { from } : {}) };
+              if (agent.busy || !term.inject(value)) diveNext = value;
+            },
+            bargeIn: () => narrator?.stop(),
+            early: (action) => !agent.busy && agent.runInstant(action).catch(() => false),
+            steer: (text) => agent.steer(text, () => ui.notice(`  (steer) ${text}`)),
+            ended: async (reason) => {
+              ui.warn(`  ${reason}`);
+              if (agent.busy) stopTurn();
+              const { endDive } = await import('./dive.mjs');
+              endDive(permissions, config);
+              nativeBridge?.detach();
+              nativeBridge = null;
+            },
+          },
+        });
+        nativeBridge.desktop = screenNow;
+        // A dive that listens hears through the app's on-device speech, all the time, instead of ffmpeg between turns.
+        if (permissions.dive.voice?.listen) {
+          nativeBridge.listen(true).catch((err) => ui.warn(`  The Seeker Dive app could not listen (${err.message}); listening goes on in the terminal between turns.`));
+        }
+      }
+      return;
+    }
+    nativeBridge?.detach();
+    nativeBridge = null;
     if (!term || !permissions.dive || process.platform !== 'darwin') return diveOverlay?.stop();
     diveOverlay ??= new DiveOverlay({
       // Pressed in any app: the step in progress stops (and a question open in the terminal is answered no),
@@ -522,7 +605,9 @@ export async function main(argv) {
     toolRunning: () => diveShow(diveStep),
     startSpinner: () => diveShow('Thinking…'),
   };
-  const agent = new Agent({ config, ui: mirror ? teeUi(teeUi(ui, mirror.ui), overlayTap) : ui, permissions, provider, info, cwd });
+  // A dive's screenshots reach a linked phone only when /dive remote monitor or approve is on (V4-06).
+  const phoneUi = mirror && new Proxy(mirror.ui, { get: (target, key) => (key === 'toolDone' ? (note, display, maxLines, images = []) => target.toolDone(note, display, maxLines, phoneSeesScreen(permissions.dive) ? images : (Array.isArray(images) ? images : []).filter((image) => !/^screen/.test(String(image?.name ?? '')))) : typeof target[key] === 'function' ? target[key].bind(target) : target[key]) });
+  const agent = new Agent({ config, ui: mirror ? teeUi(teeUi(ui, phoneUi), overlayTap) : ui, permissions, provider, info, cwd });
   const session = new Session(cwd);
   agent.session = session;
   if (port) {
@@ -713,6 +798,8 @@ export async function main(argv) {
   // `typed` is set for what the user wrote themself: only that text has its @ references expanded.
   const turn = async (text, { images = [], typed = false } = {}) => {
     syncDive(); // a /dive just started, or its settings changed
+    // A long or multi-step dive task is planned by the conversation's own model (src/dive/router.mjs).
+    if (permissions.dive) agent.diveRoute = (await import('./dive/router.mjs')).routeInstruction(text, { mode: permissions.dive.mode }).route;
     if (permissions.dive?.voice?.speak && process.platform === 'darwin' && !narrator) {
       const { Narrator } = await import('./dive-voice.mjs');
       narrator = new Narrator({
@@ -847,7 +934,9 @@ export async function main(argv) {
     const dive = permissions.dive;
     if (!dive?.voice?.speak && !dive?.voice?.listen) return null;
     const { voiceRound } = await import('./dive-voice.mjs');
-    const round = voiceRound({ dive, reply: lastReply(), spoken: spokenReply, narrator, config, term, ui, isCurrent: () => permissions.dive === dive });
+    // The app already listens all the time on the native engine: the round only reads the reply aloud.
+    const voice = nativeBridge?.listening ? { ...dive.voice, listen: false } : dive.voice;
+    const round = voiceRound({ dive: { ...dive, voice }, reply: lastReply(), spoken: spokenReply, narrator, config, term, ui, isCurrent: () => permissions.dive === dive });
     spokenReply = round.spoken;
     return round.controller;
   };
@@ -855,23 +944,36 @@ export async function main(argv) {
   for (;;) {
     ui.ensureNewline();
     syncDive();
-    if (permissions.dive) diveShow(permissions.dive.voice?.listen ? 'Your turn · say what is next, or type in the terminal' : 'Your turn in the terminal', permissions.dive.voice?.listen ? 'listen' : 'idle');
-    const voiceRound = (diveVoiceController = await diveVoiceRound());
-    const input = await term.readInput({ placeholder: 'Ask Seeker to build, fix, or explore…', suggest, complete, picker });
-    voiceRound?.abort();
+    // Said or typed in the Seeker Dive app while the last step ran: it goes now, with no reply read aloud first.
+    let input = permissions.dive ? diveNext : null;
+    diveNext = null;
+    if (!input) {
+      if (permissions.dive) diveShow(permissions.dive.voice?.listen ? 'Your turn · say what is next, or type in the terminal' : 'Your turn in the terminal', permissions.dive.voice?.listen ? 'listen' : 'idle');
+      const voiceRound = (diveVoiceController = await diveVoiceRound());
+      input = diveNext && permissions.dive ? diveNext : await term.readInput({ placeholder: 'Ask Seeker to build, fix, or explore…', suggest, complete, picker });
+      diveNext = null;
+      voiceRound?.abort();
+    }
     if (input === null) break;
     if (typeof input === 'object' && typeof input.voice === 'string') {
-      // Heard on the Mac's microphone in a dive: words for the model, never a /command or a `!` line.
-      const { instantAction, isStopCommand } = await import('./dive-voice.mjs');
-      ui.userEcho(`(voice) ${input.voice}`);
-      if (isStopCommand(input.voice)) {
+      // Heard on the Mac's microphone (or typed in the Seeker Dive app) in a dive: words for the model, never a
+      // /command or a `!` line. Where they go is decided first (src/dive/router.mjs).
+      const { routeInstruction } = await import('./dive/router.mjs');
+      ui.userEcho(`${input.from === 'native' ? '(Seeker Dive)' : '(voice)'} ${input.voice}`);
+      const routed = routeInstruction(input.voice, { mode: permissions.dive?.mode });
+      if (routed.route === 'stop') {
         await runCommand('/dive off', { agent, ui, term, config, permissions, session, hub, mods, autonomy: getAutonomy }).catch((err) => ui.error(`  ${err.message}`));
+        continue;
+      }
+      // An explicit hand-off to the coding agent ("code: …"): the dive ends and the task is asked as usual.
+      if (routed.route === 'coding') {
+        await runCommand('/dive off', { agent, ui, term, config, permissions, session, hub, mods, autonomy: getAutonomy }).catch((err) => ui.error(`  ${err.message}`));
+        await turn(routed.task);
         continue;
       }
       // A short command ("scroll down", "tab baru", "open Safari") is done at once, without the model; one
       // that is refused or fails goes to the model as words.
-      const instant = permissions.dive?.mode === 'drive' ? instantAction(input.voice) : null;
-      if (instant && (await agent.runInstant(instant).catch(() => false))) continue;
+      if (routed.route === 'local' && (await agent.runInstant(routed.action).catch(() => false))) continue;
       await turn(input.voice);
       await pursueGoal();
       continue;

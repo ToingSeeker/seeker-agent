@@ -345,8 +345,8 @@ dijaga agar tidak tidur selama `seeker remote` berjalan. Hentikan dengan Ctrl+C.
 - **Mengirim saat agen bekerja** — pesan yang dikirim saat agen sibuk akan ditanya mau dibawa ke mana. *Queue next*
   menyimpannya di komputer (`~/.seeker/queue.json`) dan menjalankannya setelah tugas yang berjalan selesai,
   sesuai urutan kirim. *Steer current task* menyerahkannya ke tugas yang sedang berjalan, yang membacanya
-  sebelum langkah berikutnya; ini berlaku untuk Ollama dan penyedia API, tidak untuk Claude Code, yang
-  menjalankan satu tugas penuh dalam satu permintaan dan hanya ditawari Queue. Setelah tugas dihentikan atau
+  sebelum langkah berikutnya; di Claude Code pesan itu masuk ke permintaan yang sedang berjalan, dan Claude
+  Code menerimanya di antara putaran tool-nya. Setelah tugas dihentikan atau
   gagal, dan setelah `seeker remote` dinyalakan ulang, tidak ada yang jalan sendiri: antrean dijeda sampai
   kamu melanjutkannya. Gambar belum bisa diantrekan, dan sesi yang diketik di terminal tidak punya antrean.
 - **Approvals** — tiap perintah dan tiap perubahan file menunggu di sini. Perubahan ditampilkan sebagai
@@ -714,6 +714,51 @@ gambar, look-nya bilang kontrolnya tidak terbaca, dan klik yang dibidik dari gam
 auto, karena tidak ada yang bisa memastikan apa yang terkena. Setelah aksi yang tidak dilihat hasilnya (perintah
 suara), id dan posisi kontrol yang lama ditolak sampai look berikutnya. Batch yang dihentikan dengan Esc atau hotkey
 menyebut langkah mana yang sudah jalan dan tidak pernah dilaporkan selesai.
+
+**Engine native (beta).** `diveEngine native` (atau `auto`) memindahkan mata dan tangan dive ke **Seeker Dive**,
+aplikasi menu bar kecil (`native/SeekerDive`, Swift): ScreenCaptureKit menyimpan frame terbaru di memori, kontrol
+jendela datang dari cache yang dijaga terkini oleh Accessibility API, dan input lewat CGEvent. Pemeriksaan keamanan
+dan pesan ke model tetap sama; look yang tidak menemukan perubahan di layar tidak mengirim gambar lagi dalam pesan
+yang sama, dan jeda sesudah aksi menunggu layar tenang, bukan 400 ms tetap. Panel melayang aplikasinya menunjukkan
+apa yang sedang dikerjakan dive, kotak untuk mengarahkannya ("Steer or ask anything…"), Guide/Drive, Pause dan Stop;
+pertanyaan muncul sebagai kartu persetujuan di sana dan di terminal, mana yang dijawab duluan yang berlaku; target
+dive dilingkari di layar; Inspector menampilkan aktivitas dan waktu per tahap. Stop, Pause, atau menggerakkan mouse
+sendiri langsung menjeda input di dalam aplikasi; tidak ada yang direncanakan sebelumnya yang jalan sesudahnya
+(instruksi baru atau Resume menaikkan revisi intent). Kalau aplikasinya hilang, dive berhenti; engine tidak pernah
+ditukar di tengah dive. Build dan pasang dengan `native/SeekerDive/build.sh --install` (macOS 13+; build-nya
+ditandatangani ad hoc — belum dinotarisasi, yang butuh Developer ID). Dijalankan oleh SEEKER, ia memakai izin Screen
+Recording dan Accessibility terminal; dibuka sendiri, ia meminta izinnya sendiri. **Start Dive** di menu bar-nya
+menjalankan `seeker dive-host`, dive tanpa terminal sama sekali, setelah `seeker dive` pernah dijalankan sekali; menu
+**Model**-nya memilih model untuk dive yang dimulai dari sana (provider yang sudah kamu siapkan, dari
+`seeker dive-models`), tanpa mengubah setelan SEEKER sendiri.
+Protokol di antara keduanya ada di `protocol/dive-ipc-v1.md`.
+
+**Suara di aplikasi, steer, dan profil.** Di engine native, dive yang mendengar memakai pengenalan suara on-device
+aplikasinya terus-menerus: kata-kata parsial tampil saat diucapkan dan memotong suara SEEKER, perintah scroll bisa
+mulai sebelum kalimat selesai (hanya yang bisa dibatalkan, hanya di drive), dan kalimat yang selesai saat SEEKER
+bekerja mengarahkannya. Koreksi — kalimat yang dibuka dengan "bukan", "salah", "jangan", "tunggu", "no", "wait",
+"wrong" — langsung menghentikan langkah yang berjalan, sudah dari kata-kata parsialnya (panggilan model yang sedang
+jalan dan aksi yang direncanakan untuknya), lalu seluruh kalimatnya jadi instruksi berikutnya. Yang tidak bisa
+diterima provider di tengah langkah diperlakukan sama: tidak pernah dibuang. Begitu juga untuk dive tanpa terminal
+(`seeker dive-host`). SEEKER saat ini bicara dengan setiap provider bergiliran, dan aplikasinya bilang begitu
+("Turn-based"): adapter full-duplex (OpenAI Realtime, Gemini Live) belum disambungkan. `diveProfile` memilih model
+per instruksi: `balanced` (tugas panjang atau bertahap di model percakapanmu, langkah pendek di `diveModel`), `fast`
+(`diveModel` untuk semua) atau `local` (dive menolak mulai di model cloud dan tidak pernah pindah ke sana).
+`diveSpendCap` (`500k` token atau `$1`) menghentikan dive yang biayanya lewat batas dan menolak aksi berikutnya.
+Mengucapkan atau mengetik `code: <tugas>` di dalam dive mengakhirinya dan menyerahkan tugas itu ke sisi coding.
+
+**Resep, preferensi, audit.** `/dive recipe draft` menampilkan langkah dive ini sebagai resep untuk ditinjau, dan
+`/dive recipe save <nama>` menyimpannya (`~/.seeker/dive/recipes/`); `/dive recipe run <nama> text1=…` menjalankannya
+di dive drive. Resep berisi tombol, ketikan, membuka aplikasi, dan klik berdasarkan label kontrol — tidak pernah
+koordinat lama — dan teks yang diketik menjadi parameter kecuali kamu menambahkan `--keep-text`; setiap langkah
+diperiksa ulang di setiap jalan, dan penolakan atau keraguan pertama (tidak ada kontrol, atau ada dua, dengan label
+itu) menghentikannya. `/dive prefer <teks>` menyimpan preferensi yang ikut di setiap dive (`/dive prefs`, `/dive
+forget`); yang terlihat seperti key, password, atau nomor kartu ditolak. `/dive audit` menampilkan dive yang lalu,
+`/dive export` menulis catatannya ke file. `diveModel` yang tiga dive terakhirnya berakhir error dilewati sampai
+membaik. `/dive display <id>` mengarahkan dive native ke layar lain. `/dive remote off|monitor|approve` mengatur apa
+yang boleh dilakukan ponsel yang tersambung di dive ini: bawaannya tidak melihat screenshot dan tidak menyetujui aksi
+layar; `monitor` menampilkan pratinjau screenshot; `approve` juga boleh menyetujui aksi tanpa peringatan. Apa pun
+yang mengirim, menghapus, atau membayar disetujui di Mac. Ponsel sama sekali tidak bisa menjalankan `/dive`.
 
 ## Pasang
 
@@ -1190,6 +1235,15 @@ rantainya.
 | `src/dive-voice.mjs` | `/dive voice`: balasan dibacakan (`say` atau Azure), mikrofon Mac direkam sampai kamu jeda, "stop" dikenali |
 | `src/dive-overlay.mjs` | Hotkey dive (terdengar di aplikasi mana pun: menghentikan langkah, membawa SEEKER kembali) dan strip di atas layar |
 | `src/dive/telemetry.mjs` | Waktu per tahap dive (monotonik), P50/P95, dan catatan teks per dive |
+| `src/dive/engine.mjs` | `diveEngine`: legacy, native atau auto, dipilih sekali per dive; tidak pernah ditukar di tengah dive |
+| `src/dive/native-client.mjs` | Socket lokal ke aplikasi Seeker Dive (protocol/dive-ipc-v1.md): handshake token, request, event |
+| `src/dive/native-desktop.mjs` | Engine native: pemeriksaan Desktop yang sama di atas frame, cache AX, input dan wait aplikasinya |
+| `src/dive/native-bridge.mjs` | Aplikasi sebagai wajah dive: status, kartu persetujuan, Stop/Pause/takeover, steer, suara on-device |
+| `src/dive/host.mjs` | `seeker dive-host`: dive tanpa terminal, dimulai dari menu bar aplikasi |
+| `src/dive/models.mjs` | `seeker dive-models`: model yang ditawarkan menu Model aplikasi, dan pilihan `--model`-nya |
+| `src/dive/session.mjs` · `router.mjs` · `capabilities.mjs` | Status tugas dan revisi intent · ke mana instruksi pergi · kemampuan nyata tiap provider |
+| `src/dive/recipes.mjs` · `memory.mjs` · `audit.mjs` · `apps.mjs` | Resep yang ditinjau · preferensi tersimpan · dive yang lalu dan pemutus diveModel · shortcut aplikasi |
+| `native/SeekerDive/` | Aplikasi pendamping Seeker Dive (Swift): ScreenCaptureKit, AX, CGEvent, suara on-device, panel, inspector |
 | `src/images.mjs` | gambar dalam percakapan: mencari file yang disebut di pesan, memuatnya, clipboard, pratinjau dan gambar utuh untuk HP, gambar Quick Look di kartu file |
 | `src/transfer.mjs` | file utuh antara HP dan Mac: potongan terenkripsi lewat relay, folder kiriman, dan file yang ditawarkan jawaban untuk didownload beserta isi kartunya (durasi video, waktu terakhir diubah) |
 | `src/mascot.mjs` | robot dan tulisan SEEKER di header, serta robot dan orang di tiap pesan, digambar sebagai piksel, beserta animasinya |

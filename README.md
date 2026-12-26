@@ -316,6 +316,49 @@ in auto mode, since nothing can tell what it hits. After an action that was not 
 old control ids and positions are refused until the next look. A batch stopped with Esc or the hotkey says which
 steps were done and is never reported as done.
 
+**Native engine (beta).** `diveEngine native` (or `auto`) moves the dive's eyes and hands into **Seeker Dive**,
+a small menu-bar app (`native/SeekerDive`, Swift): ScreenCaptureKit keeps the newest frame in memory, the window's
+controls come from a cache kept current by the Accessibility API, and input goes through CGEvent. Same safety
+checks, same messages to the model; a look that finds nothing new on screen sends no picture again in the same
+message, and the pause after an action waits for the screen to settle instead of a fixed 400 ms. The app's floating
+panel shows what the dive is doing, a composer to steer it ("Steer or ask anything…"), Guide/Drive, Pause and
+Stop; questions appear as an approval card there and in the terminal, whichever answers first decides; a
+dive's targets are ringed on screen; the Inspector shows the activity and the stage timings. Stop, Pause or moving
+the mouse yourself pauses input inside the app at once; nothing planned before runs after it (a new instruction
+or Resume raises the intent revision). If the app goes away the dive stops; it never switches engines mid-dive.
+Build and install with `native/SeekerDive/build.sh --install` (macOS 13+; the build is signed ad hoc — not
+notarized, which needs a Developer ID). Started by SEEKER it shares the terminal's Screen Recording and
+Accessibility permissions; opened on its own it asks for its own. Its menu bar's **Start Dive** runs
+`seeker dive-host`, a dive with no terminal at all, once `seeker dive` has run once; its **Model** menu picks the
+model for dives started there (the providers you have set up, from `seeker dive-models`), without changing SEEKER's
+own setting. The protocol between the two
+is `protocol/dive-ipc-v1.md`.
+
+**Voice in the app, steering and profiles.** On the native engine a listening dive hears through the app's
+on-device speech recognition all the time: partial words show as they come and cut SEEKER's voice off, a scroll
+command can start before the sentence ends (only reversible ones, only in drive), and finished words while SEEKER
+works steer it. A correction — words that open with "no", "wait", "wrong", "bukan", "salah", "jangan", "tunggu" —
+stops the step at once, on the partial words already (the model call in flight and any action planned for it), and
+the whole sentence is the next instruction. What the provider cannot take mid-step is handled the same way: never
+dropped. The same holds for a dive with no terminal (`seeker dive-host`). SEEKER talks to every provider turn by turn today, and the app says so ("Turn-based"): full-duplex
+adapters (OpenAI Realtime, Gemini Live) are not wired yet. `diveProfile` picks the model per instruction: `balanced`
+(long or multi-step tasks on your conversation model, short steps on `diveModel`), `fast` (`diveModel` for all) or
+`local` (a dive refuses to start on a cloud model and never falls back to one). `diveSpendCap` (`500k` tokens or
+`$1`) stops a dive that costs more and refuses its further actions. Saying or typing `code: <task>` in a dive ends
+it and hands the task to the coding side.
+
+**Recipes, preferences, audit.** `/dive recipe draft` shows the steps of this dive as a recipe to review and
+`/dive recipe save <name>` keeps it (`~/.seeker/dive/recipes/`); `/dive recipe run <name> text1=…` runs it in a
+drive dive. Recipes hold keys, typing, opening and clicks by a control's label — never old coordinates — and typed
+text becomes a parameter unless you add `--keep-text`; every step is checked again at each run, and the first
+refusal or doubt (no control, or two, with that label) stops it. `/dive prefer <text>` saves a preference sent with
+every dive (`/dive prefs`, `/dive forget`); one that looks like a key, password or card number is refused. `/dive
+audit` lists past dives, `/dive export` writes their records to a file. A `diveModel` whose last three dives ended
+in an error is skipped until it does better. `/dive display <id>` points a native dive at another display.
+`/dive remote off|monitor|approve` sets what a linked phone may do in this dive: by default it sees no screenshots
+and approves no screen action; `monitor` shows screenshot previews; `approve` also lets it approve actions that
+carry no warning. Anything that sends, deletes or pays is approved at the Mac. A phone cannot run `/dive` at all.
+
 ## Install
 
 Needs Node ≥ 22. For local use, also Ollama and a model that supports tool calling.
@@ -1046,9 +1089,8 @@ kept awake while `seeker remote` runs. Stop it with Ctrl+C.
   notification of a finished run opens it there too. Only the jobs' own saved replies can be read this way.
 - **Sending while it works** — a message sent while the agent is busy asks where it should go. *Queue next*
   keeps it on the computer (`~/.seeker/queue.json`) and runs it when the current task has completed, in the
-  order sent. *Steer current task* hands it to the running task, which reads it before its next step; that
-  works with Ollama and the API providers, not with Claude Code, which runs a whole task in one request and
-  is offered Queue only. After a task that was stopped or failed, and after `seeker remote` is restarted,
+  order sent. *Steer current task* hands it to the running task, which reads it before its next step; with
+  Claude Code it goes into the running request, and Claude Code takes it in between its tool rounds. After a task that was stopped or failed, and after `seeker remote` is restarted,
   nothing waiting starts by itself: the queue is paused until you resume it. Pictures cannot be queued, and
   a session typed in a terminal has no queue.
 - **Approvals** — each command and each file change waits here. A change is shown as a diff with line
@@ -1190,6 +1232,15 @@ plain Node.
 | `src/dive-voice.mjs` | `/dive voice`: replies read aloud (`say` or Azure), the Mac's microphone recorded until you pause, "stop" heard |
 | `src/dive-overlay.mjs` | A dive's hotkey (heard in any app: stops the step, brings SEEKER back) and the strip at the top of the screen |
 | `src/dive/telemetry.mjs` | A dive's stage timings (monotonic), P50/P95, and the text-only record saved per dive |
+| `src/dive/engine.mjs` | `diveEngine`: legacy, native or auto, chosen once per dive; never switched mid-dive |
+| `src/dive/native-client.mjs` | The local socket to the Seeker Dive app (protocol/dive-ipc-v1.md): token handshake, requests, events |
+| `src/dive/native-desktop.mjs` | The native engine: the same Desktop checks over the app's frames, AX cache, input and waits |
+| `src/dive/native-bridge.mjs` | The app as the dive's face: status, approval cards, Stop/Pause/takeover, steering, on-device speech |
+| `src/dive/host.mjs` | `seeker dive-host`: a dive with no terminal, started from the app's menu bar |
+| `src/dive/models.mjs` | `seeker dive-models`: the models the app's Model menu offers, and its `--model` pick |
+| `src/dive/session.mjs` · `router.mjs` · `capabilities.mjs` | Task states and intent revisions · where an instruction goes · what each provider can really do |
+| `src/dive/recipes.mjs` · `memory.mjs` · `audit.mjs` · `apps.mjs` | Reviewed recipes · saved preferences · past dives and the diveModel breaker · app shortcuts |
+| `native/SeekerDive/` | The Seeker Dive companion app (Swift): ScreenCaptureKit, AX, CGEvent, on-device speech, panel, inspector |
 | `src/speech.mjs` | cloud voices for talk mode: a piece of a reply spoken by Azure AI Speech with the key kept on the Mac |
 | `src/transfer.mjs` | whole files between the phone and the Mac: encrypted pieces through the relay, the inbox, the files an answer offers for download and what their cards show (a video's length, when it changed) |
 | `src/mascot.mjs` | the robot and the wordmark in the header, and the robot and person by each message, drawn as pixels, with their animation |

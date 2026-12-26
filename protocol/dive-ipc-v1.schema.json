@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ToingSeeker/seeker-agent/protocol/dive-ipc-v1.schema.json",
+  "title": "Seeker Dive IPC v1",
+  "description": "One JSON object per line over ~/.seeker/dive/native.sock. See dive-ipc-v1.md.",
+  "oneOf": [{ "$ref": "#/$defs/request" }, { "$ref": "#/$defs/response" }, { "$ref": "#/$defs/event" }],
+  "$defs": {
+    "point": { "type": "object", "required": ["x", "y"], "properties": { "x": { "type": "number" }, "y": { "type": "number" } } },
+    "rect": { "type": "object", "required": ["x", "y", "w", "h"], "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number", "minimum": 0 }, "h": { "type": "number", "minimum": 0 } } },
+    "mode": { "enum": ["dry-run", "guide", "drive"] },
+    "modifier": { "enum": ["cmd", "shift", "option", "ctrl"] },
+    "step": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["move", "click", "drag", "scroll", "type", "press"] },
+        "x": { "type": "number" }, "y": { "type": "number" },
+        "clicks": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "button": { "enum": ["left", "right"] },
+        "tx": { "type": "number" }, "ty": { "type": "number" },
+        "dx": { "type": "integer", "minimum": -50, "maximum": 50 }, "dy": { "type": "integer", "minimum": -50, "maximum": 50 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "key": { "type": "string", "maxLength": 16 }, "code": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "modifiers": { "type": "array", "items": { "$ref": "#/$defs/modifier" }, "maxItems": 4 }
+      }
+    },
+    "request": {
+      "type": "object",
+      "required": ["v", "id", "type"],
+      "properties": {
+        "v": { "const": 1 },
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "type": {
+          "enum": ["hello", "session.start", "session.stop", "session.intent", "session.resume", "session.mode", "state.get", "capture.frame", "ax.snapshot", "input.act", "wait.until", "ui.status", "ui.highlight", "ui.clear", "ui.approval", "ui.approval.cancel", "ui.timeline", "ui.metrics", "ui.transcript", "ui.config", "audio.listen", "permissions.request"]
+        },
+        "payload": { "type": "object" }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "hello" } } }, "then": { "properties": { "payload": { "required": ["token", "protocolVersion"] } } } },
+        { "if": { "properties": { "type": { "const": "session.start" } } }, "then": { "properties": { "payload": { "required": ["sessionId", "mode"], "properties": { "mode": { "$ref": "#/$defs/mode" } } } } } },
+        { "if": { "properties": { "type": { "const": "input.act" } } }, "then": { "properties": { "payload": { "required": ["actionId", "intentRevision", "step"], "properties": { "step": { "$ref": "#/$defs/step" }, "ttlMs": { "type": "integer", "minimum": 1, "maximum": 60000 } } } } } },
+        { "if": { "properties": { "type": { "const": "capture.frame" } } }, "then": { "properties": { "payload": { "properties": { "maxSide": { "type": "integer", "minimum": 64, "maximum": 4096 }, "quality": { "type": "number", "minimum": 0.1, "maximum": 1 }, "zoom": { "$ref": "#/$defs/rect" }, "ifChangedSince": { "type": "integer" } } } } } },
+        { "if": { "properties": { "type": { "const": "wait.until" } } }, "then": { "properties": { "payload": { "required": ["predicate", "timeoutMs"], "properties": { "timeoutMs": { "type": "integer", "minimum": 0, "maximum": 10000 }, "predicate": { "type": "object", "required": ["kind"], "properties": { "kind": { "enum": ["frontApp", "frameChange", "stable", "focusChange"] } } } } } } } },
+        { "if": { "properties": { "type": { "const": "ui.approval" } } }, "then": { "properties": { "payload": { "required": ["approvalId", "title"] } } } }
+      ]
+    },
+    "response": {
+      "type": "object",
+      "required": ["v", "re", "ok"],
+      "properties": {
+        "v": { "const": 1 },
+        "re": { "type": "string" },
+        "ok": { "type": "boolean" },
+        "result": { "type": "object" },
+        "error": {
+          "type": "object",
+          "required": ["code"],
+          "properties": {
+            "code": { "enum": ["bad_request", "unauthorized", "busy", "duplicate_message", "duplicate_action", "no_session", "paused", "takeover", "stale_revision", "expired", "wrong_app", "secure_field", "no_capture", "not_trusted", "timeout", "internal"] },
+            "message": { "type": "string" }
+          }
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": ["v", "event"],
+      "properties": {
+        "v": { "const": 1 },
+        "event": { "enum": ["user.stop", "user.pause", "user.resume", "user.intent", "user.steer", "user.mode", "takeover", "approval.decision", "speech.partial", "speech.final", "speech.level", "speech.error", "capture.status", "permission.changed", "screen.locked", "session.ended"] },
+        "at": { "type": "number" },
+        "payload": { "type": "object" }
+      }
+    }
+  }
+}

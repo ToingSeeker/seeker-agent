@@ -8,8 +8,10 @@
 // the microphone listened to) is in src/dive-voice.mjs.
 
 import path from 'node:path';
+import { parseBudget } from './budget.mjs';
 import { HOME_DIR } from './config.mjs';
 import { finishTelemetry, startTelemetry, telemetry } from './dive/telemetry.mjs';
+import { circuitOpen, readRecords } from './dive/audit.mjs';
 
 export const DIVE_MODES = ['dry-run', 'guide', 'drive'];
 const MODE_WORDS = { 'dry-run': 'dry-run', dryrun: 'dry-run', dry: 'dry-run', plan: 'dry-run', guide: 'guide', drive: 'drive', do: 'drive' };
@@ -21,6 +23,10 @@ export const DIVE_HELP = [
   '  /dive drive <task>      do it with the mouse and keyboard, each action asked about',
   '  /dive voice on|speak|listen|off   read replies aloud and/or listen on the mic; say "stop" to end',
   '  /dive status            how long each stage of the dive\'s steps takes (capture, controls, model…)',
+  '  /dive recipe draft|save <name>|run <name> [k=v]   reuse reviewed steps · /dive recipes',
+  '  /dive prefer <text> · /dive prefs · /dive forget <n|all>   preferences sent with every dive',
+  '  /dive audit · /dive export   past dives (timings and outcomes only) · /dive display <id|main>',
+  '  /dive remote off|monitor|approve   what a linked phone may see and approve in this dive (default off)',
   '  /dive off               end the dive     ·   Esc stops the current step (diveHotkey, ctrl+option+d, from any app)',
 ].join('\n');
 
@@ -115,6 +121,7 @@ export const divePrompt = (task) => `Dive task: ${task}`;
 export function diveRefusal(dive, args = {}) {
   if (!dive) return null;
   const steps = actionsIn(args);
+  if (dive.capped) return 'Not done: this dive reached its spend cap (diveSpendCap). Stop here and say what is left; the user can raise the cap or start a new dive.';
   if (dive.mode === 'dry-run') return 'Not done: this dive is a dry run, so the mouse and keyboard are not used. Write the step you would take instead, and go on with the plan.';
   if (dive.mode === 'guide' && !steps.every((s) => ['move', 'wait'].includes(String(s?.action ?? '')))) return 'Not done: in guide mode the user does the clicking and typing. Tell them what to do (you may point with action "move"), then look again once they have.';
   if (dive.mode === 'drive' && dive.actions + steps.length > dive.maxSteps && dive.actions < dive.maxSteps) {
@@ -131,11 +138,32 @@ export const actionsIn = (args = {}) => (Array.isArray(args?.steps) && args.step
 export const describeDive = (dive) =>
   `${dive.mode}${dive.mode === 'drive' ? `, at most ${dive.maxSteps} actions per message` : ''}${dive.voice?.speak || dive.voice?.listen ? `; voice: ${describeVoice(dive.voice)}` : ''}`;
 
+/**
+ * Whether a phone may answer this question in a dive (/dive remote, V4-07): never for a screen action unless the
+ * dive allows approving, and never one with a warning (it sends, deletes, pays…) — that one is the Mac's.
+ */
+export function phoneMayApprove(dive, { tool, warning } = {}) {
+  if (!dive) return true;
+  if (!['control', 'screen'].includes(tool?.risk)) return true;
+  return dive.remote === 'approve' && !warning;
+}
+
+/** Whether a linked phone is shown the dive's screenshots (/dive remote monitor or approve). */
+export const phoneSeesScreen = (dive) => !dive || ['monitor', 'approve'].includes(dive.remote);
+
 /** Where each dive's record of timings goes (text only, see src/dive/telemetry.mjs), under SEEKER's home. */
 export const metricsFile = (home) => path.join(home, 'dive', 'metrics.jsonl');
 
 /** A dive begins: its timings start (src/dive/telemetry.mjs). */
 export function beginDive(dive, { config = {}, agent = null } = {}) {
+  // A diveModel whose last dives all failed is skipped for this one (src/dive/audit.mjs, V4-03).
+  if (config.diveModel && circuitOpen(readRecords(metricsFile(HOME_DIR)), String(config.diveModel))) dive.skipDiveModel = `diveModel ${config.diveModel} failed its last 3 dives, so this one runs on the conversation's model`;
+  // The spend cap counts from here (src/agent.mjs #checkDiveCap).
+  const cap = parseBudget(config.diveSpendCap ?? '');
+  if (cap) {
+    dive.cap = cap;
+    dive.spentAtStart = { ...(agent?.spent ?? { tokens: 0, usd: 0 }) };
+  }
   startTelemetry({ sessionId: `dive-${Date.now().toString(36)}`, mode: dive.mode, engine: config.diveEngine ?? 'legacy', provider: agent?.provider?.id ?? null, model: String(config.diveModel || agent?.model || '') || null, lean: config.diveLean !== false });
   return dive;
 }
@@ -148,6 +176,8 @@ export function endDive(permissions, config = {}, { home = HOME_DIR } = {}) {
   const dive = permissions.dive;
   permissions.dive = null;
   if (!dive) return null;
+  // The native engine's session ends with the dive (capture, input lease and audio stop in the companion).
+  import('./dive/engine.mjs').then((m) => m.releaseEngine()).catch(() => {});
   const t = telemetry();
   const outcome = t?.lastTurn === 'cancelled' ? 'stopped' : t?.lastTurn === 'error' ? 'error' : 'completed';
   return finishTelemetry({ outcome, save: config.diveMetrics !== false, file: metricsFile(home), extra: { actions: dive.actions } });

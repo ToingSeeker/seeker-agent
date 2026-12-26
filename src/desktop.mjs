@@ -253,7 +253,11 @@ const ROLE_NAMES = { AXButton: 'button', AXCheckBox: 'checkbox', AXRadioButton: 
  * the last action left the mouse.
  */
 export class Desktop {
-  constructor({ osa = runJxa, exec = runProgram, tmpdir = os.tmpdir(), maxSide = MAX_SIDE, settle = SETTLE_MS, axMs = AX_MS, platform = process.platform } = {}) {
+  constructor({ osa = runJxa, exec = runProgram, tmpdir = os.tmpdir(), maxSide = MAX_SIDE, settle = SETTLE_MS, axMs = AX_MS, platform = process.platform, backend = null } = {}) {
+    // Another way to see and drive the screen (src/dive/native-desktop.mjs): info(opts), capture({ info, zoom,
+    // maxSide }), dispatch(step, { expect }) and settle(action, ms). Every check here applies to it unchanged.
+    this.backend = backend;
+    this.engine = backend ? 'native' : 'legacy';
     this.osa = osa;
     this.axMs = axMs;
     this.exec = exec;
@@ -263,9 +267,11 @@ export class Desktop {
     this.platform = platform;
     this.last = null; // { scale, elements, app }
     this.mouse = null; // where the last action left it, in points
+    this.history = []; // the steps done, with the label of the control a click hit (for a recipe draft, src/dive/recipes.mjs)
   }
 
   async #info(opts = {}) {
+    if (this.backend) return this.backend.info({ max: MAX_ELEMENTS, axMs: this.axMs, ...opts });
     let text;
     // Reading the controls is bounded (V1-05): the walk itself stops at its budget, and osascript is stopped a
     // little after that, so a hung app cannot hold the look up.
@@ -295,6 +301,7 @@ export class Desktop {
    * shrinking the picture waits for it, since that needs the display's size. Returns { info, shot }.
    */
   async #capture(info, zoom = null) {
+    if (this.backend) return this.backend.capture({ info, zoom, maxSide: this.maxSide });
     const dir = fs.mkdtempSync(path.join(this.tmpdir, 'seeker-screen-'));
     const raw = path.join(dir, 'raw.png');
     const out = path.join(dir, 'screen.jpg');
@@ -348,7 +355,8 @@ export class Desktop {
       const z = ['x', 'y', 'width', 'height'].map((k) => Number(zoom[k]));
       if (z.some((n) => !Number.isFinite(n)) || z[2] <= 0 || z[3] <= 0) throw new ToolError('"zoom" needs x, y, width and height in the picture\'s pixels.');
       const s = this.last.scale;
-      const part = { x: z[0] / s, y: z[1] / s, w: z[2] / s, h: z[3] / s };
+      const o = this.last.origin ?? { x: 0, y: 0 };
+      const part = { x: z[0] / s + o.x, y: z[1] / s + o.y, w: z[2] / s, h: z[3] / s };
       const { shot } = await this.#capture(reading, part);
       return {
         output: `A closer look at ${z.map(Math.round).join(', ')} (x, y, width, height) of the last picture, enlarged to ${shot.width}x${shot.height}. It is for reading only: actions still take coordinates in the full picture's pixels.\n${UNTRUSTED_NOTE}`,
@@ -358,16 +366,24 @@ export class Desktop {
     }
     const { info, shot } = await this.#capture(reading);
     const scale = shot.scale;
+    // The native engine leaves the picture out when nothing on screen changed since the one the model already has
+    // (PRD V3-05): the text says so, and the controls are listed as usual.
+    const pictured = shot.unchanged ? [] : [shot.image];
     // Only the main display is in the picture: a control whose middle is on another display cannot be aimed at.
-    const onMain = (p) => p.x >= 0 && p.y >= 0 && p.x < info.screen.w && p.y < info.screen.h;
+    // The display in the picture: the main one, or the one a native dive was given (V4-04), whose top-left corner
+    // may be anywhere in the global space (negative to the left of or above the main display).
+    const origin = { x: Number(info.screen.x) || 0, y: Number(info.screen.y) || 0 };
+    const onMain = (p) => p.x >= origin.x && p.y >= origin.y && p.x < origin.x + info.screen.w && p.y < origin.y + info.screen.h;
     const els = (info.elements ?? []).filter((el) => onMain(middle(el))).map((el, i) => ({ ...el, id: i + 1 }));
-    this.last = { scale, elements: els, app: info.app ?? '', screen: info.screen, at: Date.now(), stale: false, axFailed: Boolean(elements && info.axError), partial: Boolean(info.partial) };
+    this.last = { scale, origin, elements: els, app: info.app ?? '', screen: info.screen, at: Date.now(), stale: false, axFailed: Boolean(elements && info.axError), partial: Boolean(info.partial) };
     const px = (n) => Math.round(n * scale);
+    const pxX = (n) => px(n - origin.x);
+    const pxY = (n) => px(n - origin.y);
     const win = info.window;
     const elsewhere = win && !onMain(middle(win));
     const lines = [
-      `Screen: ${shot.width}x${shot.height} pixels (the main display, ${Math.round(info.screen.w)}x${Math.round(info.screen.h)} points${scale < 1 ? `, scaled by ${scale.toFixed(2)}` : ''}). Every x/y you give screen_act is in this picture's pixels.`,
-      `Front app: ${info.app || 'unknown'}${win?.name ? ` — window "${String(win.name).slice(0, 80)}"` : ''}.${onMain(info.mouse) ? ` Mouse at ${px(info.mouse.x)},${px(info.mouse.y)}.` : ' The mouse is on another display.'}`,
+      `Screen: ${shot.width}x${shot.height} pixels (the main display, ${Math.round(info.screen.w)}x${Math.round(info.screen.h)} points${scale < 1 ? `, scaled by ${scale.toFixed(2)}` : ''}). Every x/y you give screen_act is in this picture's pixels.${shot.unchanged ? ' Nothing on screen has changed since the last picture you were sent, so no new one is attached: use that one.' : ''}`,
+      `Front app: ${info.app || 'unknown'}${win?.name ? ` — window "${String(win.name).slice(0, 80)}"` : ''}.${onMain(info.mouse) ? ` Mouse at ${pxX(info.mouse.x)},${pxY(info.mouse.y)}.` : ' The mouse is on another display.'}`,
     ];
     if (elsewhere) lines.push('The front window is on another display, which is not in this picture. Work only with what the picture shows; if the task needs that window, ask the user to move it to the main display.');
     if (els.length) {
@@ -375,14 +391,14 @@ export class Desktop {
       for (const el of els) {
         const label = el.secure ? '(password field)' : [el.name && `"${el.name}"`, el.value && el.value !== el.name && `value "${el.value}"`].filter(Boolean).join(' ');
         const m = middle(el);
-        lines.push(`[${el.id}] ${ROLE_NAMES[el.role] ?? String(el.role ?? '?').replace(/^AX/, '').toLowerCase()} ${label} at ${px(m.x)},${px(m.y)} (${px(el.w)}x${px(el.h)})`.replace(/\s+at/, ' at'));
+        lines.push(`[${el.id}] ${ROLE_NAMES[el.role] ?? String(el.role ?? '?').replace(/^AX/, '').toLowerCase()} ${label} at ${pxX(m.x)},${pxY(m.y)} (${px(el.w)}x${px(el.h)})`.replace(/\s+at/, ' at'));
       }
       if (els.length >= MAX_ELEMENTS || info.partial) lines.push('(partial: not every control is listed; the picture shows the rest)');
     } else if (elements && !elsewhere) {
       lines.push(info.axError ? `The window's controls could not be read (${info.axError.slice(0, 120)}); work from the picture. Clicks aimed from the picture alone are asked about first, since what they hit cannot be checked.` : 'No controls could be read for this window; work from the picture.');
     }
     lines.push(UNTRUSTED_NOTE);
-    return { output: lines.join('\n'), note: `${shot.width}x${shot.height}${els.length ? ` · ${els.length} controls` : ''}`, images: [shot.image] };
+    return { output: lines.join('\n'), note: `${shot.unchanged ? 'unchanged' : `${shot.width}x${shot.height}`}${els.length ? ` · ${els.length} controls` : ''}`, images: pictured };
   }
 
   /** The control `args.element` names in the last look, or the one under args.x/args.y, or null. */
@@ -390,7 +406,8 @@ export class Desktop {
     if (!this.last) return null;
     if (args.element !== undefined && args.element !== null && args.element !== '') return this.last.elements.find((el) => el.id === Number(args.element)) ?? null;
     if (args.x === undefined || args.y === undefined) return null;
-    return elementAt(this.last.elements, { x: Number(args.x) / this.last.scale, y: Number(args.y) / this.last.scale });
+    const o = this.last.origin ?? { x: 0, y: 0 };
+    return elementAt(this.last.elements, { x: Number(args.x) / this.last.scale + o.x, y: Number(args.y) / this.last.scale + o.y });
   }
 
   /** Why this action (or one of its steps) should be asked about whatever the mode, or null (see sensitiveAction). */
@@ -443,7 +460,8 @@ export class Desktop {
     const x = Number(args[`${which}x`]);
     const y = Number(args[`${which}y`]);
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new ToolError(`"${which}x" and "${which}y" (in the picture's pixels) or "element" are required.`);
-    return { x: x / this.last.scale, y: y / this.last.scale };
+    const o = this.last.origin ?? { x: 0, y: 0 };
+    return { x: x / this.last.scale + o.x, y: y / this.last.scale + o.y };
   }
 
   /**
@@ -470,7 +488,7 @@ export class Desktop {
     const done = [];
     let stopped = null;
     for (const [i, step] of steps.entries()) {
-      // Stopped between steps (Esc, the hotkey): the rest is not done, and the result says so —
+      // Stopped between steps (Esc, the hotkey, the native Stop): the rest is not done, and the result says so —
       // it is never reported as the batch done (V1-07).
       if (signal?.aborted) throw new ToolError(`Stopped by the user after ${done.length} of ${steps.length} steps${done.length ? ` (${done.join(', ')})` : ''}. The rest was not done.`);
       try {
@@ -493,7 +511,10 @@ export class Desktop {
         stopped = `Step ${i + 1} not done: ${err.message}`;
         break;
       }
-      if (i < steps.length - 1) await pause(step.action === 'open' ? OPEN_MS : STEP_MS, signal);
+      if (i < steps.length - 1) {
+        if (this.backend) await this.backend.settle(step, step.action === 'open' ? OPEN_MS : STEP_MS);
+        else await pause(step.action === 'open' ? OPEN_MS : STEP_MS, signal);
+      }
     }
     if (signal?.aborted) throw new ToolError(`Stopped by the user after ${done.length} of ${steps.length} steps (${done.join(', ')}). The rest was not done.`);
     await this.#settle(steps[done.length - 1]);
@@ -511,7 +532,10 @@ export class Desktop {
   async #settle(last) {
     if (!this.settle || ['move', 'wait'].includes(String(last?.action ?? ''))) return;
     const end = telemetry()?.start('wait');
-    await new Promise((resolve) => setTimeout(resolve, this.settle));
+    // The native engine waits for the screen to settle (or the app to come forward) instead of a fixed pause,
+    // bounded by a timeout (PRD V2-07).
+    if (this.backend) await this.backend.settle(last, this.settle);
+    else await new Promise((resolve) => setTimeout(resolve, this.settle));
     end?.();
   }
 
@@ -527,13 +551,14 @@ export class Desktop {
     const kind = String(args.action ?? '');
     let step;
     let said;
+    const label = ['click', 'double_click', 'right_click'].includes(kind) ? (this.target(args)?.name ?? null) : null;
     switch (kind) {
       case 'click':
       case 'double_click':
       case 'right_click': {
         const p = this.#point(args);
         step = { kind: 'click', ...p, clicks: kind === 'double_click' ? 2 : 1, button: kind === 'right_click' ? 'right' : 'left' };
-        said = `${kind.replace('_', ' ')} at ${Math.round(args.x ?? p.x * this.last.scale)},${Math.round(args.y ?? p.y * this.last.scale)}`;
+        said = `${kind.replace('_', ' ')} at ${Math.round(args.x ?? (p.x - (this.last.origin?.x ?? 0)) * this.last.scale)},${Math.round(args.y ?? (p.y - (this.last.origin?.y ?? 0)) * this.last.scale)}`;
         break;
       }
       case 'move': {
@@ -552,7 +577,8 @@ export class Desktop {
         if (!this.last) throw new ToolError('Look at the screen first (screen_look): actions are aimed at what the last picture showed.');
         // Where it scrolls is the window under the mouse: the middle of the screen unless told otherwise.
         const aimed = args.element !== undefined || (args.x !== undefined && args.y !== undefined);
-        const p = aimed ? this.#point(args) : { x: this.last.screen.w / 2, y: this.last.screen.h / 2 };
+        const o = this.last.origin ?? { x: 0, y: 0 };
+        const p = aimed ? this.#point(args) : { x: o.x + this.last.screen.w / 2, y: o.y + this.last.screen.h / 2 };
         const dy = Math.round(Number(args.dy ?? 0));
         const dx = Math.round(Number(args.dx ?? 0));
         if (!dy && !dx) throw new ToolError('"dy" (lines down; negative goes up) or "dx" (lines right) is required.');
@@ -614,10 +640,11 @@ export class Desktop {
       const t = telemetry();
       const end = t?.start('dispatch');
       try {
-        done = JSON.parse(await this.osa(ACT_SCRIPT, { ...step, expect: this.mouse }));
+        done = this.backend ? await this.backend.dispatch(step, { expect: this.mouse }) : JSON.parse(await this.osa(ACT_SCRIPT, { ...step, expect: this.mouse }));
         end?.();
       } catch (err) {
         end?.({ error: true });
+        if (err instanceof ToolError) throw err;
         throw new ToolError(`The action failed: ${err.message}. SEEKER's terminal app needs Accessibility (System Settings → Privacy & Security → Accessibility).`);
       }
       if (done.moved) {
@@ -629,6 +656,8 @@ export class Desktop {
       t?.count('actions');
       t?.firstAction?.();
     }
+    this.history.push({ args: { ...args }, label });
+    if (this.history.length > 200) this.history.shift();
     return said;
   }
 }

@@ -1,9 +1,12 @@
 // The agent loop: send the conversation to the model, run whatever tools it
 // asks for, feed the results back, repeat until it answers without a tool call.
 import { MAX_HELPERS, TOOLS, ToolError, clip, toolSpecs, validateArgs } from './tools.mjs';
-import { DESKTOP_TOOLS, desktopEnabled } from './desktop.mjs';
+import { DESKTOP_TOOLS, desktop, desktopEnabled } from './desktop.mjs';
 import { diveNote, diveSystem, recentTurns } from './dive.mjs';
 import { telemetry } from './dive/telemetry.mjs';
+import { prefsNote } from './dive/memory.mjs';
+import { appHint } from './dive/apps.mjs';
+import { HOME_DIR } from './config.mjs';
 import path from 'node:path';
 import { describeExternal } from './external-tools.mjs';
 import { SubdirectoryHints } from './context-files.mjs';
@@ -36,6 +39,8 @@ const KEEP_RECENT = 0.3;
 const SUMMARY_FILL = 0.7;
 // A turn that needs summarising this often is working on more than the context can hold.
 const MAX_COMPACTIONS_PER_TURN = 3;
+// How an instruction sent while a turn runs (steer) is put in front of the model.
+const STEER_NOTE = '[Sent by the user while you were working — take it into account from here on]';
 // How long a provider keeps a conversation cached when it does not say (most keep it about this long).
 const CACHE_MINUTES = 5;
 // Below this many tokens of context (and always on a local model), tools with a short description send that one.
@@ -141,6 +146,7 @@ export class Agent {
     // Helpers running side by side (see #delegateMany).
     this.helpers = new Set();
     this.steers = []; // instructions sent while a turn runs, waiting for its next step
+    this.providerSteer = null; // while a steerable provider (Claude Code) replies: hands it an instruction at once
     this.pendingNotes = []; // things done between messages (a dive's instant voice command), told with the next one
     // The conversation's file on disk, set by the interface; session_search leaves it out of its results.
     this.session = null;
@@ -223,8 +229,20 @@ export class Agent {
   async #startDiveModel() {
     const wanted = String(this.config.diveModel ?? '').trim();
     if (!wanted || !this.permissions?.dive || this.review || this.parent || this.provider.ownTools) return;
+    const profile = this.config.diveProfile ?? 'balanced';
+    // A long or multi-step task (src/dive/router.mjs) is planned by the conversation's own model, unless the
+    // profile is fast.
+    if (this.diveRoute === 'planner' && profile !== 'fast') return;
+    // Its last dives all ended in an error (src/dive/audit.mjs circuitOpen): skipped until it does better.
+    if (this.permissions.dive.skipDiveModel) return;
     const target = await this.#helperTarget(wanted, { what: 'diveModel' });
     if (target.model === this.model && target.provider.id === this.provider.id) return;
+    // The local profile never sends a dive's screen to a cloud model, not even as a fallback (V3-09).
+    if (profile === 'local' && !target.provider.local) {
+      if (!this.diveModelWarned) this.ui.warn(`  ⚠ diveModel "${wanted}" is a cloud model and diveProfile is local, so the dive runs on ${this.model}.`);
+      this.diveModelWarned = true;
+      return;
+    }
     if (!target.info?.vision || !target.info?.tools) {
       if (!this.diveModelWarned) this.ui.warn(`  ⚠ diveModel "${wanted}" cannot ${target.info?.vision ? 'call tools' : 'see images'}, so the dive runs on ${this.model}.`);
       this.diveModelWarned = true;
@@ -232,6 +250,20 @@ export class Agent {
     }
     this.diveSwap = { model: this.model, info: this.info, provider: this.provider, primary: this.primary };
     this.setModel(target.model, target.info, target.provider);
+  }
+
+  /**
+   * A dive's spend cap (diveSpendCap, V3-09): once what its messages cost passes it, the message in progress stops
+   * and every further screen action is refused (src/dive.mjs diveRefusal) until the user raises it or starts again.
+   */
+  #checkDiveCap() {
+    const dive = this.permissions.dive;
+    const start = dive.spentAtStart ?? { tokens: 0, usd: 0 };
+    const used = { tokens: this.spent.tokens - start.tokens, usd: this.spent.usd - start.usd };
+    if (dive.capped || !overBudget(used, dive.cap)) return;
+    dive.capped = true;
+    this.ui.warn(`  ⏹ This dive reached its spend cap (diveSpendCap ${describeBudget(dive.cap)}; used ${describeSpent({ ...used, unpriced: 0 })}). Raise it in /config or start a new dive.`);
+    this.controller?.abort();
   }
 
   #endDiveModel() {
@@ -256,16 +288,24 @@ export class Agent {
    * request, so there is no step between which to put it.
    */
   get canSteer() {
-    return Boolean(this.caps.tools) && !this.provider.ownTools;
+    return Boolean(this.caps.tools) && (!this.provider.ownTools || Boolean(this.provider.steerable));
   }
 
   /**
-   * Holds an instruction for the turn in progress; the model reads it before its next step.
+   * Holds an instruction for the turn in progress; the model reads it before its next step. A provider that runs
+   * its own tools and can be steered (Claude Code) is handed it straight away, and folds it in between its own
+   * tool rounds; it is added to the turn's message too, so the history still says it was sent.
    * @param {() => void} [onDelivered]  called when it is put in front of the model
    * @returns {boolean} false when it cannot be taken: no turn is running, or this provider cannot be steered
    */
   steer(text, onDelivered = () => {}) {
     if (!this.controller || this.controller.signal.aborted || !this.canSteer) return false;
+    if (this.provider.ownTools) {
+      if (!this.providerSteer?.(`${STEER_NOTE}\n${text}`)) return false;
+      if (this.turn?.message) this.turn.message.content += `\n\n${STEER_NOTE}\n${text}`;
+      onDelivered();
+      return true;
+    }
     this.steers.push({ text, onDelivered });
     return true;
   }
@@ -279,7 +319,7 @@ export class Agent {
   #deliverSteers() {
     if (!this.steers.length) return false;
     for (const { text, onDelivered } of this.steers.splice(0)) {
-      this.messages.push({ role: 'user', content: `[Sent by the user while you were working — take it into account from here on]\n${text}` });
+      this.messages.push({ role: 'user', content: `${STEER_NOTE}\n${text}` });
       onDelivered();
     }
     return true;
@@ -533,7 +573,12 @@ export class Agent {
       think: this.caps.thinking ? think : undefined,
       signal,
       cwd: this.cwd,
-      hooks: { permission: (request) => this.#externalPermission(request), tools: this.#lentTools(signal) },
+      hooks: {
+        permission: (request) => this.#externalPermission(request),
+        tools: this.#lentTools(signal),
+        // A provider that can take an instruction mid-reply (Claude Code) hands over how, and takes it back (null).
+        steerWith: (send) => (this.providerSteer = typeof send === 'function' ? send : null),
+      },
     });
   }
 
@@ -687,6 +732,7 @@ export class Agent {
             const cost = replyCost(spent, { provider: this.provider.id, model: this.model, local });
             addSpent(this.spent, cost);
             if (this.budgeted) this.parent?.chargeHelper(cost);
+            if (this.permissions?.dive?.cap && !this.parent && !this.review) this.#checkDiveCap();
           }
           this.lastStats = {
             tokensPerSecond: chunk.eval_duration ? (chunk.eval_count / chunk.eval_duration) * 1e9 : 0,
@@ -1398,7 +1444,9 @@ export class Agent {
     // A dive (src/dive.mjs): what its mode allows, and a fresh count of screen actions for this message.
     if (this.permissions?.dive && !this.review && !this.parent) {
       this.permissions.dive.actions = 0;
-      message.content += `\n\n${diveNote(this.permissions.dive)}`;
+      // The user's saved dive preferences go with it (src/dive/memory.mjs, only ever saved on their request).
+      const prefs = prefsNote(HOME_DIR);
+      message.content += `\n\n${diveNote(this.permissions.dive)}${prefs ? `\n${prefs}` : ''}`;
     }
     if (!this.review && !this.parent) {
       const dragged = draggedFilesIn(userText, this.cwd);
@@ -1420,6 +1468,8 @@ export class Agent {
     ui.turnStart({ model: this.model });
     const diving = this.permissions?.dive && !this.review && !this.parent ? telemetry() : null;
     diving?.markTurn();
+    // The native engine sends a picture again with this message, changed or not (src/dive/native-desktop.mjs).
+    if (this.permissions?.dive && !this.review && !this.parent) desktop().newTurn?.();
     let failed = false;
     // An approved orchestration is carried out by code first; the lead then reports on it, and may only look.
     if (this.orch?.state === 'approved' && !this.parent && !this.review) {
@@ -1487,6 +1537,7 @@ export class Agent {
       if (lookOnly && this.permissions) this.permissions.lookOnly = null;
       this.#endDiveModel();
       this.controller = null;
+      this.providerSteer = null;
       ui.ensureNewline();
     }
     if (this.shellHooks && !this.review && !this.parent && !signal.aborted) this.shellHooks.run('post_llm_call', { extra: { response: this.messages.at(-1)?.content ?? '' } }).catch(() => {});
@@ -1510,7 +1561,9 @@ export class Agent {
       return;
     }
     message.images = [...(message.images ?? []), ...result.images];
-    message.content += `\n\n[The screen as this message was sent (screen_look, taken by SEEKER; the picture is attached). Act on it: no need to look again before your first action.\n${result.content}]`;
+    // The front app's documented shortcuts, when SEEKER knows the app (src/dive/apps.mjs).
+    const hint = appHint(desktop().last?.app);
+    message.content += `\n\n[The screen as this message was sent (screen_look, taken by SEEKER; the picture is attached). Act on it: no need to look again before your first action.\n${result.content}]${hint ? `\n[${hint}]` : ''}`;
   }
 
   /**
