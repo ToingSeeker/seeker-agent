@@ -411,3 +411,52 @@ test('desktop: a dive message comes with the screen already looked at, through t
     setDesktop(null);
   }
 });
+
+test('desktop: a dive request is lean (short prompt, screen tools, last 3 messages) and runs on diveModel', async () => {
+  if (process.platform !== 'darwin') return; // the screen tools are macOS only
+  const { newDive, DIVE_TURNS } = await import('../src/dive.mjs');
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-desktop-')));
+  setDesktop(fakeMac({ elements: [SEND] }).desktop);
+  const done = (content) => [{ message: { content }, done: true, prompt_eval_count: 10, eval_count: 5 }];
+  const server = await fakeOllama([done('lean'), done('full'), done('small'), done('back')]);
+  try {
+    const ui = new Proxy({}, { get: (_, key) => (key === 'answerStream' ? () => ({ push() {}, flush() {} }) : key === 'c' ? new Proxy({}, { get: () => (x) => String(x) }) : key === 'screen' ? undefined : () => {}) });
+    const make = (extra = {}) => {
+      const config = { ...DEFAULTS, host: server.host, model: 'big-model', review: false, checkpoints: false, bundledSkills: false, desktop: false, ...extra };
+      const permissions = new Permissions({ mode: 'auto', cwd, ask: null });
+      permissions.dive = newDive('drive', 5);
+      const agent = new Agent({ config, ui, permissions, provider: createProvider('ollama', config), info: { tools: true, thinking: false, vision: true, context: null }, cwd });
+      for (let i = 1; i <= 5; i++) agent.messages.push({ role: 'user', content: `earlier ${i}` }, { role: 'assistant', content: `reply ${i}` });
+      return agent;
+    };
+    const users = (req) => req.messages.filter((m) => m.role === 'user').map((m) => m.content.split('\n')[0]);
+    const tools = (req) => (req.tools ?? []).map((t) => t.function.name).sort();
+
+    await make().runTurn('Dive task: open Notes');
+    const lean = server.requests[0];
+    assert.match(lean.messages[0].content, /^You are SEEKER, working on the user's Mac screen/);
+    assert.ok(!lean.messages[0].content.includes('# How you work'), 'the coding rules are left out');
+    assert.deepEqual(tools(lean), ['screen_act', 'screen_look']);
+    assert.equal(users(lean).length, DIVE_TURNS);
+    assert.deepEqual(users(lean), ['earlier 4', 'earlier 5', 'Dive task: open Notes']);
+
+    await make({ diveLean: false }).runTurn('Dive task: open Notes');
+    const full = server.requests[1];
+    assert.match(full.messages[0].content, /# How you work/);
+    assert.ok(tools(full).includes('read_file') && tools(full).includes('screen_act'));
+    assert.equal(users(full).length, 6);
+
+    // diveModel: the dive's message runs on it, and the conversation's own model comes back after.
+    const agent = make({ diveModel: 'small-vision' });
+    await agent.runTurn('Dive task: open Notes');
+    assert.equal(server.requests[2].model, 'small-vision');
+    assert.equal(agent.model, 'big-model');
+    agent.permissions.dive = null;
+    await agent.runTurn('thanks');
+    assert.equal(server.requests[3].model, 'big-model', 'outside a dive the own model is used');
+    assert.match(server.requests[3].messages[0].content, /# How you work/, 'and the full prompt');
+  } finally {
+    server.close();
+    setDesktop(null);
+  }
+});

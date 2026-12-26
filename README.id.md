@@ -660,6 +660,12 @@ saat melihat, kontrol jendela dibaca selagi screenshot diambil.
 Dive juga jalan dengan engine Claude Code: tool layar dipinjamkan lewat server tool SEEKER sendiri dan melewati
 pemeriksaan yang sama (di sana model sendiri yang melihat layar pertama kali). `/dive` tidak tersedia dari HP.
 
+**Langkah lebih cepat.** Permintaan dive ramping secara bawaan (`diveLean`): prompt pendek, hanya dua tool layar
+dan 3 pesan terakhir, tanpa skill, memory, atau instruksi proyek — kira-kira seperempat permintaan penuh.
+`diveModel` menjalankan pesan dive di model lain, misalnya model kecil yang cepat dan bisa melihat gambar
+(`claude-haiku-5-5`, atau `provider:model`); model percakapan kembali dipakai begitu pesan selesai, dan model yang
+tidak bisa melihat atau memanggil tool tidak dipakai.
+
 **Dive dengan suara.** `/dive voice on` membuat dive bisa dijalankan tanpa tangan di Mac: balasan dibacakan sambil
 ditulis, kalimat demi kalimat, jadi kamu mendengar apa yang akan dikerjakan SEEKER selagi ia bekerja; setelah
 selesai SEEKER mendengarkan lewat mikrofon Mac, dan begitu kamu jeda, ucapanmu dikirim sebagai pesan berikutnya.

@@ -2,7 +2,7 @@
 // asks for, feed the results back, repeat until it answers without a tool call.
 import { MAX_HELPERS, TOOLS, ToolError, clip, toolSpecs, validateArgs } from './tools.mjs';
 import { DESKTOP_TOOLS, desktopEnabled } from './desktop.mjs';
-import { diveNote } from './dive.mjs';
+import { diveNote, diveSystem, recentTurns } from './dive.mjs';
 import path from 'node:path';
 import { describeExternal } from './external-tools.mjs';
 import { SubdirectoryHints } from './context-files.mjs';
@@ -50,6 +50,8 @@ const REVIEW_STEPS = 16;
 // The most of the conversation a review reads. It is sent in a form no cache holds, at full price.
 const REVIEW_REPLAY_TOKENS = 24_000;
 const REVIEW_TOOLS = new Set(['memory', 'skill_manage', 'skill', 'read_file', 'grep', 'glob']);
+// The tools a lean dive request is offered (diveLean).
+const DIVE_TOOLS = new Set(['screen_look', 'screen_act']);
 // A message naming one of these has material to attach (see references.mjs).
 const HAS_REFERENCE = /(?<![\w/@])@(?:diff\b|staged\b|file:|folder:|git:|url:)/;
 
@@ -204,6 +206,38 @@ export class Agent {
     // Never a helper's: there is one mouse, and helpers run side by side.
     const screen = this.#screenOn() && !this.parent ? DESKTOP_TOOLS : [];
     return [...TOOLS, ...screen, ...this.extraTools].filter((t) => !this.withheld.has(t.name));
+  }
+
+  /** Whether this agent's requests are lean dive requests now: a dive is on and diveLean is (src/dive.mjs diveSystem). */
+  #leanDive() {
+    return Boolean(this.permissions?.dive) && this.config.diveLean !== false && !this.review && !this.parent && !this.provider.ownTools;
+  }
+
+  /**
+   * A dive's message runs on the diveModel setting when one is set (a small fast model for the steps); the
+   * conversation's own model comes back when the message ends (#endDiveModel). A model that cannot see the screen
+   * is not switched to.
+   */
+  async #startDiveModel() {
+    const wanted = String(this.config.diveModel ?? '').trim();
+    if (!wanted || !this.permissions?.dive || this.review || this.parent || this.provider.ownTools) return;
+    const target = await this.#helperTarget(wanted, { what: 'diveModel' });
+    if (target.model === this.model && target.provider.id === this.provider.id) return;
+    if (!target.info?.vision || !target.info?.tools) {
+      if (!this.diveModelWarned) this.ui.warn(`  ⚠ diveModel "${wanted}" cannot ${target.info?.vision ? 'call tools' : 'see images'}, so the dive runs on ${this.model}.`);
+      this.diveModelWarned = true;
+      return;
+    }
+    this.diveSwap = { model: this.model, info: this.info, provider: this.provider, primary: this.primary };
+    this.setModel(target.model, target.info, target.provider);
+  }
+
+  #endDiveModel() {
+    const own = this.diveSwap;
+    if (!own) return;
+    this.diveSwap = null;
+    this.setModel(own.model, own.info, own.provider);
+    this.primary = own.primary;
   }
 
   #screenOn() {
@@ -411,7 +445,7 @@ export class Agent {
       const model = named ? wanted.slice(split + 1) : wanted;
       if (provider.id !== this.provider.id || model !== this.model) target = { provider, model, info: await provider.describe(model) };
     } catch (err) {
-      const fallback = what === 'subagentModel' ? own : await this.#helperTarget();
+      const fallback = what === 'subagentModel' || what === 'diveModel' ? own : await this.#helperTarget();
       this.ui.warn(`  ⚠ ${what} "${wanted}" cannot be used (${String(err.message ?? err).split('\n')[0]}); it runs on ${fallback.model}.`);
       target = fallback;
     }
@@ -484,13 +518,16 @@ export class Agent {
 
   #request(messages, { tools, think, signal }) {
     this.lastRequestAt = Date.now();
+    // A lean dive request (diveLean): a short prompt, only the screen tools and only the dive's last few messages.
+    const lean = tools && this.#leanDive();
+    if (lean) messages = recentTurns(messages);
     return this.provider.chat({
       model: this.model,
-      system: this.system,
+      system: lean ? diveSystem({ model: this.model, provider: this.provider }) : this.system,
       // Pictures already in the history are kept from a model that cannot take them (after a /model switch).
       messages: this.caps.vision ? messages : messages.map((m) => withoutImages(m, 'not shown, the current model cannot see images')),
       // A provider that brings its own tools (Claude Code) is not offered SEEKER's as well.
-      tools: tools && this.caps.tools && !this.provider.ownTools ? this.#specs() : undefined,
+      tools: tools && this.caps.tools && !this.provider.ownTools ? (lean ? toolSpecs(this.tools().filter((t) => DIVE_TOOLS.has(t.name)), { compact: Boolean(this.provider.local) }) : this.#specs()) : undefined,
       think: this.caps.thinking ? think : undefined,
       signal,
       cwd: this.cwd,
@@ -1366,6 +1403,9 @@ export class Agent {
     this.messages.push(message);
     this.turn.message = message;
     if (!this.review) this.turnsSinceMemory++;
+    // A message that ended without giving the conversation's model back (it threw early) gives it back now.
+    this.#endDiveModel();
+    await this.#startDiveModel();
     ui.turnStart({ model: this.model });
     // An approved orchestration is carried out by code first; the lead then reports on it, and may only look.
     if (this.orch?.state === 'approved' && !this.parent && !this.review) {
@@ -1425,6 +1465,7 @@ export class Agent {
       }
     } finally {
       if (lookOnly && this.permissions) this.permissions.lookOnly = null;
+      this.#endDiveModel();
       this.controller = null;
       ui.ensureNewline();
     }
