@@ -256,7 +256,8 @@ The mode is held by the permission check, not only asked of the model: in dry-ru
 guide every action but pointing, whatever the approval mode. In drive one message may take at most
 `diveMaxSteps` actions (30); then SEEKER stops and says where it got to, and "continue" gives it as many again.
 Each dive message goes to the model with the screen already looked at (through the same check as the model's
-own `screen_look`), so its first reply can act instead of asking to look.
+own `screen_look`), so its first reply can act instead of asking to look; a look reads the window's controls
+while the screenshot is being taken.
 Dive works with the Claude Code engine too: the screen tools are lent to it through SEEKER's own tool server
 and pass the same checks (there the model takes the first look itself). `/dive` is not available from the phone.
 
