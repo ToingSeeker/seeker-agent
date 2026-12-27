@@ -95,6 +95,17 @@ test('cards: a reply naming a short text file offers it with its words, so a cap
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('cards: a path with spaces in its name is found on a line of its own or in code', () => {
+  const dir = scratch();
+  const video = path.join(dir, 'Only Drank Water.mp4');
+  const cover = path.join(dir, 'Only Drank Water - cover.png');
+  const caption = path.join(dir, 'Payday Morning - caption.txt');
+  for (const f of [video, cover, caption]) fs.writeFileSync(f, 'x');
+  const named = filesNamed(`Done.\n\n${video}\n- ${cover}\nCaption in \`${caption}\`.\nIn a sentence it is not guessed at: ${dir}/Only Drank.mp4 here`, dir);
+  assert.deepEqual(named.map((f) => f.name).sort(), ['Only Drank Water - cover.png', 'Only Drank Water.mp4', 'Payday Morning - caption.txt']);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('cards: the picture is made by Quick Look on macOS only, and never by decoding the file here', async () => {
   assert.equal(await cardThumb('/x/a.pdf', { platform: 'linux', run: () => assert.fail('nothing runs off macOS') }), null);
   const calls = [];

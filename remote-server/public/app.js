@@ -202,8 +202,9 @@ const state = {
   faceIdAvailable: null, // this phone can unlock with Face ID / Touch ID (null: not known yet)
   // Scheduled jobs on the Mac. jobs: null until the Mac has sent them; runs: job id → its saved replies;
   // reading: the reply this phone asked to open; making: the key of a job this phone is creating;
-  // running: job id → when this phone pressed Run now, so only it hears "nothing to report".
-  cron: { jobs: null, asked: 0, runs: new Map(), reading: null, making: null, running: new Map() },
+  // running: job id → when this phone pressed Run now, so only it hears "nothing to report";
+  // runsAt: job id → when its replies came, so a list kept while the phone slept is asked for again.
+  cron: { jobs: null, asked: 0, runs: new Map(), runsAt: new Map(), runsAsked: null, runsAskedAt: 0, reading: null, making: null, running: new Map() },
   // Each project's checklist as the Mac last sent it: workspace id → { list (null: none yet), seen, at }.
   // `seen` is the version the project's meta named when it came, so a new one there means ask again.
   checklists: new Map(),
@@ -392,13 +393,19 @@ function apply(event) {
       if (state.picking) showModels(event);
       break;
     case 'cron':
-      if (Array.isArray(event.jobs)) state.cron.jobs = event.jobs;
+      if (Array.isArray(event.jobs)) {
+        state.cron.jobs = event.jobs;
+        // The Mac says which jobs run. A Run now it no longer counts as running ended while this phone
+        // was not listening (its cron_done never came), so it stops showing "Running…".
+        for (const [id, pressed] of state.cron.running) if (Date.now() - pressed > 5000 && !event.jobs.some((j) => j.id === id && j.running)) state.cron.running.delete(id);
+      }
       break;
     case 'checklist':
       if (typeof event.ws === 'string') state.checklists.set(event.ws, { list: event.list ?? null, seen: state.workspaces.get(event.ws)?.meta?.checklist?.stamp ?? null, at: Date.now() });
       break;
     case 'cron_runs':
-      if (Array.isArray(event.runs)) state.cron.runs.set(event.job, event.runs);
+      if (Array.isArray(event.runs)) state.cron.runs.set(event.job, event.runs), state.cron.runsAt.set(event.job, Date.now());
+      if (state.cron.runsAsked === event.job) state.cron.runsAsked = null;
       break;
     case 'cron_read':
       // Every phone gets it; only the one that asked for this reply opens it.
@@ -412,8 +419,9 @@ function apply(event) {
       state.cron.running.delete(event.job);
       // Its list of replies is stale now; asked for again if it is on screen.
       state.cron.runs.delete(event.job);
+      state.cron.runsAt.delete(event.job);
       state.cron.runsAsked = null;
-      if (state.view.name === 'job' && state.view.id === event.job) (state.cron.runsAsked = event.job), command('cron', { action: 'runs', job: event.job }, { quiet: true });
+      if (state.view.name === 'job' && state.view.id === event.job) askRuns(event.job);
       if (asked && Date.now() - asked < 30 * 60_000) toast(event.error ? `${event.name} failed: ${event.error}` : event.note ? `${event.name} finished, but ${event.note}.` : event.silent ? `${event.name}: nothing to report.` : `${event.name} finished. Its reply is under Replies.`);
       break;
     }
@@ -476,6 +484,7 @@ async function listen() {
       if (!res.ok) throw new Error(String(res.status));
       state.linked = true;
       state.everLinked = true;
+      cronStale();
       wait = 1000;
       render();
       const reader = res.body.getReader();
@@ -3419,6 +3428,27 @@ function sessions({ rows, count, total }) {
 // The jobs live on the Mac (src/cron.mjs); this screen asks for them, and the Mac sends the list
 // again whenever one changes or runs.
 
+// A job's replies are asked for again when older than this while its page is open.
+const RUNS_FRESH_MS = 60_000;
+
+/** Asks the Mac for a job's saved replies, at most once in a few seconds. */
+function askRuns(id) {
+  if (state.cron.runsAsked === id && Date.now() - state.cron.runsAskedAt < 5000) return;
+  state.cron.runsAsked = id;
+  state.cron.runsAskedAt = Date.now();
+  command('cron', { action: 'runs', job: id }, { quiet: true });
+}
+
+/**
+ * What the phone holds of the jobs may be old: it was offline, or asleep in the background, and missed
+ * what the Mac sent meanwhile (a run that ended, its cron_done). Shown as it is, and asked for again.
+ */
+function cronStale() {
+  state.cron.asked = 0;
+  state.cron.runsAt.clear();
+  state.cron.runsAsked = null;
+}
+
 /** Asks the Mac for its jobs when none have arrived, or they have not been asked for in a while. */
 function wantJobs() {
   if (!state.linked || !state.online) return;
@@ -3484,12 +3514,12 @@ function jobView(job) {
     wantJobs();
     return [top('Scheduled job'), h('div', { class: 'empty' }, state.cron.jobs ? 'This job is no longer on your Mac.' : 'Asking your Mac…')];
   }
+  // Kept fresh while on screen: the job's state (Running…) and its replies, which a run that ended
+  // while the phone slept or was offline would otherwise never add.
+  wantJobs();
   const up = state.linked && state.online;
   const runs = state.cron.runs.get(job.id);
-  if (!runs && up && state.cron.runsAsked !== job.id) {
-    state.cron.runsAsked = job.id;
-    command('cron', { action: 'runs', job: job.id }, { quiet: true });
-  }
+  if (up && (!runs || Date.now() - (state.cron.runsAt.get(job.id) ?? 0) > RUNS_FRESH_MS)) askRuns(job.id);
   const [word, tone] = jobState(job);
   const running = word === 'Running';
   const act = (action, done) => () => command('cron', { action, job: job.id }).then((ok) => ok && done && toast(done));
@@ -6018,5 +6048,5 @@ setInterval(() => {
 document.addEventListener('visibilitychange', () => {
   // Out of sight, the robots and the gate stop moving (style.css), so nothing animates for no one.
   document.documentElement.classList.toggle('backgrounded', document.hidden);
-  if (!document.hidden && state.secret) (ping(), render());
+  if (!document.hidden && state.secret) (cronStale(), ping(), render());
 });

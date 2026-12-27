@@ -211,6 +211,11 @@ export class WebUI {
     this.emit({ t: 'patch', id, patch: { files } });
   }
 
+  /** A reply that did not come from this conversation's model (a scheduled job's), with the files it names. */
+  posted(text, files = []) {
+    return this.#item({ kind: 'assistant', text, ...(files.length ? { files } : {}) });
+  }
+
   toolFail(message) {
     if (!this.tool) return;
     this.#finish({ state: 'failed', note: plain(message).split('\n')[0] });
@@ -597,6 +602,25 @@ export class Workspace {
         () => {},
       );
     }
+  }
+
+  /**
+   * A scheduled job that works in this folder has answered: its reply is shown in this conversation, with
+   * the videos and other files it names as cards to download, as an answer of the model's would be. It is
+   * only shown: the model's own history is not changed. Returns how many files were offered.
+   */
+  scheduled(name, reply) {
+    const files = filesNamed(reply, this.cwd);
+    const item = this.ui.posted(`**Scheduled · ${name}**\n\n${reply}`, files);
+    if (files.length) {
+      Promise.all(files.map((f) => cardFacts(f, cardThumb))).then(
+        (rich) => this.items.some((i) => i.id === item.id) && this.ui.offer(item.id, rich),
+        () => {},
+      );
+    }
+    if (this.status === 'idle') this.#unread('completed');
+    else this.touch();
+    return files.length;
   }
 
   /**
@@ -1747,7 +1771,25 @@ export class RemoteDaemon {
     this.send({ t: 'cron_done', job: result.job.id, name: result.job.name, file: result.file ? path.basename(result.file) : null, error: result.error ?? null, note: result.note ?? null, silent: result.silent === true });
     if (result.silent) return;
     this.log(`schedule · ${result.job.name}: ${result.error ? `failed (${result.error})` : result.note ? `done (${result.note})` : 'done'}`);
-    return this.notify({ title: `Scheduled: ${result.job.name}`, body: brief(result.error ? `Failed: ${result.error}` : result.note ? `Done, but ${result.note}. ${result.reply}` : result.reply), url: `/#v=job:${result.job.id}`, tag: `cron-${result.job.id}` }, result.error ? 'error' : 'done');
+    // Its reply also goes to the conversation of the job's folder when that is open from the phone, so the
+    // videos it made arrive as cards there, and the notification opens that conversation.
+    const home = result.error || !result.reply ? null : this.#scheduledHome(result.job.workdir);
+    let offered = 0;
+    try {
+      offered = home ? home.scheduled(result.job.name, result.reply) : 0;
+    } catch (err) {
+      this.log(`schedule · ${result.job.name}: could not show it in ${home.name} (${err.message})`);
+    }
+    const url = home ? `/#v=session:${home.id}` : `/#v=job:${result.job.id}`;
+    const files = offered ? ` (${offered} file${offered === 1 ? '' : 's'} to download)` : '';
+    return this.notify({ title: `Scheduled: ${result.job.name}${files}`, body: brief(result.error ? `Failed: ${result.error}` : result.note ? `Done, but ${result.note}. ${result.reply}` : result.reply), url, tag: `cron-${result.job.id}` }, result.error ? 'error' : 'done');
+  }
+
+  /** The conversation opened from the phone for this folder (not a terminal's), or null. */
+  #scheduledHome(workdir) {
+    if (typeof workdir !== 'string') return null;
+    const want = path.resolve(workdir);
+    return [...this.workspaces.values()].find((w) => w instanceof Workspace && !w.terminal && path.resolve(w.cwd) === want) ?? null;
   }
 
   // ── the project checklist (checklist.mjs), seen and ticked from the phone ──
