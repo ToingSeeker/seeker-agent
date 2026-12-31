@@ -164,7 +164,9 @@ test('remote: the phone lists, creates, pauses, runs and reads scheduled jobs', 
   assert.equal(done.job, made.job);
   assert.equal(done.error, null);
   assert.equal((await after(from, (e) => e.t === 'cron' && !e.jobs[0].running)).jobs[0].running, false);
-  assert.deepEqual(notified.at(-1), { payload: { title: 'Scheduled: PRs', body: 'Two pull requests are open.', url: `/#v=job:${made.job}`, tag: `cron-${made.job}` }, kind: 'done' });
+  // Its folder's conversation is open from the phone, so the reply is shown there too and the notification opens it.
+  assert.deepEqual(notified.at(-1), { payload: { title: 'Scheduled: PRs', body: 'Two pull requests are open.', url: `/#v=session:${ws}`, tag: `cron-${made.job}` }, kind: 'done' });
+  assert.match((await after(from, (e) => e.t === 'item' && e.ws === ws && e.item.kind === 'assistant')).item.text, /^\*\*Scheduled · PRs\*\*\n\nTwo pull requests are open\.$/);
 
   from = events.length;
   await send({ action: 'runs', job: made.job });
@@ -216,10 +218,28 @@ test('remote: the phone lists, creates, pauses, runs and reads scheduled jobs', 
   await send({ action: 'download', job: made.job, file: path.basename(named), index: 1, req: 'run-file-5' });
   assert.match((await after(from, (e) => e.t === 'download' && e.req === 'run-file-5')).error, /no longer be downloaded/, 'a file deleted since is not offered');
 
-  // A failed run is reported as an error, under the kind of notification a phone chooses for errors.
+  // A video a run names arrives in its folder's conversation as a card, downloaded like any answer's file,
+  // without the phone opening the Schedule screen; the model's own history is not touched.
+  const video = path.join(folder, 'Year End Bonus.mp4');
+  fs.writeFileSync(video, 'not really a video');
+  from = events.length;
+  await daemon.cronDone({ job, reply: `Two episodes are ready.\n\n${video}\n/etc/hosts`, error: null, note: null, silent: false, file: null });
+  const posted = await after(from, (e) => e.t === 'item' && e.ws === ws && e.item.kind === 'assistant');
+  assert.deepEqual(posted.item.files.map((f) => [f.name, f.mime, f.file]), [['Year End Bonus.mp4', 'video/mp4', video]]);
+  assert.deepEqual([notified.at(-1).payload.title, notified.at(-1).payload.url], ['Scheduled: PRs (1 file to download)', `/#v=session:${ws}`]);
+  assert.ok(daemon.workspaces.get(ws).agent.messages.every((m) => !String(m.content ?? '').includes('Two episodes')), 'shown only, not added to the model history');
+  from = events.length;
+  await send({ type: 'download', ws, item: posted.item.id, index: 0, req: 'posted-file-1' });
+  const card = await after(from, (e) => e.t === 'download' && e.req === 'posted-file-1');
+  assert.deepEqual([card.error, card.name, card.bytes], [undefined, 'Year End Bonus.mp4', fs.statSync(video).size]);
+
+  // A failed run is reported as an error, under the kind of notification a phone chooses for errors,
+  // and opens the job (nothing is posted to the conversation).
+  from = events.length;
   await daemon.cronDone({ job: jobs[1], reply: '', error: 'its folder is gone', silent: false, file: null });
   assert.equal(notified.at(-1).kind, 'error');
   assert.match(notified.at(-1).payload.body, /Failed: its folder is gone/);
+  assert.equal(notified.at(-1).payload.url, `/#v=job:${jobs[1].id}`);
   // One with nothing to say updates the list but sends no notification.
   const before = notified.length;
   await daemon.cronDone({ job: jobs[1], reply: '[SILENT]', error: null, silent: true, file: null });
@@ -252,4 +272,15 @@ test('phone app: the Schedule tab, its link from a notification, and a job that 
   assert.match(app, /case 'cron_read':\s*\n[^\n]*\n\s*if \(state\.cron\.reading\?\.key === `\$\{event\.job\}\/\$\{event\.file\}` && Date\.now\(\) - state\.cron\.reading\.at < 30_000\)/);
   assert.match(app, /case 'cron_created':\s*\n\s*if \(state\.cron\.making && event\.key === state\.cron\.making\)/);
   assert.equal((app.match(/^const NAV = \[([^\]]|\][^;])*\];/m)?.[0].match(/^  \['/gm) ?? []).length, 5, 'five tabs on the dock');
+  // What the phone holds of the jobs goes stale while it is offline or asleep (a run ends, its cron_done is
+  // missed): it is asked for again when the stream links and when the app comes back to the front, and an
+  // open job page asks again for replies older than a minute, and for the job's state.
+  assert.match(app, /state\.linked = true;\s*\n\s*state\.everLinked = true;\s*\n\s*cronStale\(\);/);
+  assert.match(app, /if \(!document\.hidden && state\.secret\) \(cronStale\(\), ping\(\), render\(\)\);/);
+  assert.match(fn('cronStale'), /state\.cron\.asked = 0;[^]*state\.cron\.runsAt\.clear\(\);/);
+  const job = fn('jobView');
+  assert.match(job, /wantJobs\(\);\s*\n\s*const up = /);
+  assert.match(job, /if \(up && \(!runs \|\| Date\.now\(\) - \(state\.cron\.runsAt\.get\(job\.id\) \?\? 0\) > RUNS_FRESH_MS\)\) askRuns\(job\.id\);/);
+  // A Run now the Mac no longer counts as running stops showing "Running…" though its cron_done was missed.
+  assert.match(app, /for \(const \[id, pressed\] of state\.cron\.running\) if \(Date\.now\(\) - pressed > 5000 && !event\.jobs\.some\(\(j\) => j\.id === id && j\.running\)\) state\.cron\.running\.delete\(id\);/);
 });

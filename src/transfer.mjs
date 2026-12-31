@@ -270,12 +270,17 @@ export function transferable(file) {
 /**
  * The files an answer names that the phone could download: paths written in it, plain or in
  * `code`, absolute, under ~ or relative to the project. Only files that exist, of a type in
- * TRANSFER_TYPES.
+ * TRANSFER_TYPES. A path with spaces in its name ("out/Year End Bonus.mp4") is found in
+ * `code`, or when it stands on a line of its own (a list marker before it is fine).
  * @returns {{ name: string, mime: string, bytes: number, file: string }[]}
  */
 export function filesNamed(text, cwd, max = 6) {
   const words = new Set();
   for (const m of String(text ?? '').matchAll(/`([^`\n]+)`/g)) words.add(m[1].trim());
+  for (const line of String(text ?? '').split('\n')) {
+    const alone = line.trim().replace(/^(?:[-*•+]|\d+[.)])\s+/, '');
+    if (/^(?:\/|~\/)/.test(alone)) words.add(alone);
+  }
   for (const m of String(text ?? '').matchAll(/[^\s`'"<>()[\]{}|*]+/g)) words.add(m[0]);
   const found = new Map();
   for (let word of words) {
