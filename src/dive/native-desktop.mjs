@@ -176,7 +176,7 @@ export class NativeBackend {
 
 /** Opening the native engine: connect (launching the app if needed), start the session, and wrap it in a Desktop. */
 export const NativeDesktop = {
-  async open({ config = {}, connect = NativeClient.connect, mode = 'drive' } = {}) {
+  async open({ config = {}, connect = NativeClient.connect, mode = 'drive', platform = process.platform } = {}) {
     const client = await connect({ config });
     try {
       writeCompanionFile();
@@ -189,7 +189,7 @@ export const NativeDesktop = {
       client.close();
       throw explain(err);
     }
-    const desktop = new Desktop({ backend, settle: config.diveSettleMs ?? 400 });
+    const desktop = new Desktop({ backend, settle: config.diveSettleMs ?? 400, platform });
     desktop.client = client;
     desktop.close = () => backend.close();
     desktop.newTurn = () => backend.newTurn();

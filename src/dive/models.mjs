@@ -8,8 +8,14 @@ import { needsKey, providerDefs, createProvider } from '../providers.mjs';
 
 const PER_PROVIDER = 300;
 
-const withTimeout = (promise, ms) =>
-  Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms).unref?.())]);
+// The timer keeps the process alive on purpose: unref'd, a provider that never answers would end it with no list at all.
+const withTimeout = (promise, ms) => {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};
 
 /** `provider:model` → { provider, model } when the prefix is a provider id, else null (Ollama names hold ':' too). */
 export function parseModelRef(ref, config) {
