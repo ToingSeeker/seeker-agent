@@ -7032,16 +7032,24 @@ button.hero-bot:focus-visible {
   margin-top: 0;
   padding: 8px 16px;
 }
+.job-fold .grow {
+  min-width: 0; /* the prompt's first line is cut, not wrapped */
+}
+.job-fold .chev {
+  transition: transform var(--sk-motion-normal);
+}
+.job-fold .chev.up {
+  transform: rotate(180deg);
+}
 .job-prompt {
-  position: relative;
-  padding: 12px 14px;
-  border: 1px solid var(--sk-border);
-  border-radius: var(--sk-radius-lg);
-  background: var(--sk-surface);
+  padding: 2px 14px 14px;
   overflow-wrap: anywhere;
 }
-.job-prompt .prose {
-  padding-right: 64px; /* room for the Copy button in the corner */
+/* In the corner of the text, which flows around it. */
+.job-prompt .copy-code {
+  position: static;
+  float: right;
+  margin: 0 0 6px 10px;
 }
 .job-reply {
   overflow-wrap: anywhere;

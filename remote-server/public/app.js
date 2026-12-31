@@ -3430,6 +3430,8 @@ function sessions({ rows, count, total }) {
 
 // A job's replies are asked for again when older than this while its page is open.
 const RUNS_FRESH_MS = 60_000;
+// A job's page shows this many replies; the older ones wait behind a row that opens them.
+const RUNS_SHOWN = 5;
 
 /** Asks the Mac for a job's saved replies, at most once in a few seconds. */
 function askRuns(id) {
@@ -3507,6 +3509,32 @@ function schedule() {
   ];
 }
 
+/** A row that opens and closes what follows it. Kept on the view itself, so a job's page always opens folded. */
+function foldRow(key, icon, label, sub = null) {
+  const open = Boolean(state.view[key]);
+  const toggle = () => {
+    state.view[key] = !open;
+    render(true);
+  };
+  return h(
+    'button',
+    { class: 'row job-fold', type: 'button', 'aria-expanded': String(open), onclick: toggle },
+    h('span', { class: 'ico', icon }),
+    h('span', { class: 'grow' }, h('span', { class: 'label' }, label), sub && !open && h('span', { class: 'sub line' }, sub)),
+    h('span', { class: `chev${open ? ' up' : ''}`, icon: 'down' }),
+  );
+}
+
+/** A job's replies, newest first: the last few, and a row for the rest. */
+function runRows(job, runs, up) {
+  const older = runs.length - RUNS_SHOWN;
+  const shown = older > 0 && !state.view.older ? runs.slice(0, RUNS_SHOWN) : runs;
+  return [
+    ...shown.map((r) => row(r.ok ? 'done' : 'alert', moment(r.at), r.ok ? null : 'Failed', { tone: r.ok ? '' : 'danger', sub: ago(Date.parse(r.at)), onclick: up ? () => openRun(job, r) : null })),
+    older > 0 && foldRow('older', 'clock', state.view.older ? 'Show fewer' : `Show ${older} older`),
+  ];
+}
+
 function jobView(job) {
   const back = () => go(state.view.from ?? { name: 'schedule' });
   const top = (title, sub) => h('div', { class: 'topbar' }, h('button', { class: 'back', 'aria-label': 'Back', icon: 'back', onclick: back }), h('div', { class: 'grow' }, h('div', { class: 'name line' }, title), sub && h('div', { class: 'sub line' }, sub)));
@@ -3546,9 +3574,9 @@ function jobView(job) {
       row('folder', 'Runs in', null, { sub: job.folder }),
       row(job.changes ? 'pencil' : 'eye', job.changes ? 'May change files' : 'Read-only', up ? 'Change' : null, { sub: job.changes ? 'It can write and edit files and run ordinary commands in its folder. Risky commands are never run.' : 'It reads and reports; it does not change files. Tap to let it.', onclick: up ? setChanges : null }),
       job.skills.length > 0 && row('bolt', 'Skills', job.skills.join(', ')),
+      foldRow('prompt', 'file', 'Prompt', job.prompt.trim().split('\n')[0]),
+      state.view.prompt && h('div', { class: 'job-prompt' }, copyButton(job.prompt), h('div', { class: 'prose' }, prose(job.prompt))),
     ),
-    section('PROMPT'),
-    h('div', { class: 'job-prompt' }, h('div', { class: 'prose' }, prose(job.prompt)), copyButton(job.prompt)),
     h(
       'div',
       { class: 'actions even' },
@@ -3559,7 +3587,7 @@ function jobView(job) {
     !runs
       ? h('div', { class: 'empty' }, up ? 'Asking your Mac…' : 'Your Mac is offline.')
       : runs.length
-        ? h('div', { class: 'group' }, runs.map((r) => row(r.ok ? 'done' : 'alert', moment(r.at), r.ok ? null : 'Failed', { tone: r.ok ? '' : 'danger', sub: ago(Date.parse(r.at)), onclick: up ? () => openRun(job, r) : null })))
+        ? h('div', { class: 'group' }, runRows(job, runs, up))
         : h('div', { class: 'empty' }, 'No replies yet. Run now to see one.'),
     h('button', { class: 'btn quiet danger', disabled: !up, onclick: remove }, 'Remove this job'),
   ];

@@ -281,6 +281,19 @@ test('phone app: the Schedule tab, its link from a notification, and a job that 
   const job = fn('jobView');
   assert.match(job, /wantJobs\(\);\s*\n\s*const up = /);
   assert.match(job, /if \(up && \(!runs \|\| Date\.now\(\) - \(state\.cron\.runsAt\.get\(job\.id\) \?\? 0\) > RUNS_FRESH_MS\)\) askRuns\(job\.id\);/);
+  // The prompt is a folded row of the job's own card, and only the last five replies show until asked.
+  assert.match(job, /foldRow\('prompt', 'file', 'Prompt'[^]*state\.view\.prompt && h\('div', \{ class: 'job-prompt' \}/);
+  assert.doesNotMatch(job, /section\('PROMPT'\)/);
+  const rows = (count, older) => {
+    const row = (icon, label) => label;
+    const make = new Function('state', 'row', 'moment', 'ago', 'foldRow', 'openRun', `const RUNS_SHOWN = ${/const RUNS_SHOWN = (\d+);/.exec(app)[1]};\n${fn('runRows')}\n}\nreturn runRows;`);
+    const runs = Array.from({ length: count }, (_, i) => ({ ok: true, at: `run ${i + 1}` }));
+    return make({ view: { older } }, row, (at) => at, () => '', (key, icon, label) => label)({}, runs, true).filter(Boolean);
+  };
+  assert.deepEqual(rows(5, false), ['run 1', 'run 2', 'run 3', 'run 4', 'run 5'], 'nothing to fold');
+  assert.deepEqual(rows(8, false), ['run 1', 'run 2', 'run 3', 'run 4', 'run 5', 'Show 3 older']);
+  assert.equal(rows(8, true).length, 9);
+  assert.equal(rows(8, true).at(-1), 'Show fewer');
   // A Run now the Mac no longer counts as running stops showing "Running…" though its cron_done was missed.
   assert.match(app, /for \(const \[id, pressed\] of state\.cron\.running\) if \(Date\.now\(\) - pressed > 5000 && !event\.jobs\.some\(\(j\) => j\.id === id && j\.running\)\) state\.cron\.running\.delete\(id\);/);
 });
