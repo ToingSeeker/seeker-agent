@@ -106,7 +106,7 @@ test('native client: a request the companion never answers times out', async () 
 
 test('native desktop: a look uses the newest frame and the cached controls; an unchanged screen sends no new picture until the next message', async () => {
   const fake = await fakeCompanion();
-  const desktop = await NativeDesktop.open({ connect: fake.connect, mode: 'drive' });
+  const desktop = await NativeDesktop.open({ connect: fake.connect, mode: 'drive', platform: 'darwin' });
   assert.equal(desktop.engine, 'native');
   assert.ok(fake.types().includes('session.start'));
   const first = await desktop.look();
@@ -128,7 +128,7 @@ test('native desktop: a look uses the newest frame and the cached controls; an u
 test('native desktop: steps go as typed input.act with a revision; the companion\'s refusals become clear messages; the pause after is a wait.until', async () => {
   const replies = { next: null };
   const fake = await fakeCompanion({ 'input.act': () => replies.next ?? { mouse: { x: 120, y: 110 } } });
-  const desktop = await NativeDesktop.open({ connect: fake.connect });
+  const desktop = await NativeDesktop.open({ connect: fake.connect, platform: 'darwin' });
   await desktop.look();
   const done = await desktop.act({ action: 'click', element: 1 });
   assert.match(done.output, /^Done: click/);
@@ -151,7 +151,7 @@ test('native desktop: steps go as typed input.act with a revision; the companion
 
 test('native desktop: controls that time out still leave the picture, and clicks from it are asked about', async () => {
   const fake = await fakeCompanion({ 'ax.snapshot': (p) => (p.elements ? { error: { code: 'timeout', message: 'slow' } } : { app: 'Slow', focus: null }) });
-  const desktop = await NativeDesktop.open({ connect: fake.connect });
+  const desktop = await NativeDesktop.open({ connect: fake.connect, platform: 'darwin' });
   const result = await desktop.look();
   assert.equal(result.images.length, 1);
   assert.match(result.output, /could not be read/);
@@ -178,7 +178,7 @@ test('engine: legacy by default; auto falls back with a reason; native refuses t
 
 test('bridge: Stop and takeover stop the step; a steer raises the revision first; the app\'s Resume is explicit; a lost app ends the dive', async () => {
   const fake = await fakeCompanion();
-  const desktop = await NativeDesktop.open({ connect: fake.connect });
+  const desktop = await NativeDesktop.open({ connect: fake.connect, platform: 'darwin' });
   const permissions = { dive: { mode: 'drive', actions: 0, maxSteps: 10 } };
   const calls = [];
   const agent = { busy: true, provider: { id: 'ollama' } };
@@ -217,7 +217,7 @@ test('bridge: Stop and takeover stop the step; a steer raises the revision first
 
 test('bridge: a question is asked on the approval card and in the terminal; the first answer decides and the other is withdrawn', async () => {
   const fake = await fakeCompanion();
-  const desktop = await NativeDesktop.open({ connect: fake.connect });
+  const desktop = await NativeDesktop.open({ connect: fake.connect, platform: 'darwin' });
   await desktop.look();
   const bridge = attachNativeBridge({ desktop, permissions: { dive: { mode: 'drive', actions: 0, maxSteps: 5 } }, summarize: () => 'click element 1' });
   const request = { tool: { name: 'screen_act' }, args: { action: 'click', element: 1 }, warning: 'This clicks "Send" in Mail, which may send a message.' };
