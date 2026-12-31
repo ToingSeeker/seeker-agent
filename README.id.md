@@ -1144,6 +1144,13 @@ membocorkan stack, flag cookie, pantulan CORS dengan kredensial, metode yang dii
 diklasifikasikan berdasarkan content-type, sehingga `200 text/html` dari SPA untuk file yang tidak ada tidak
 dikira file yang bocor. Bug yang berat (auth, IDOR, logika) lalu diuji manual terhadap targetmu.
 
+Untuk memeriksa produk secara utuh, `seeker-bug-hunter` (`/seeker-bug-hunter`, atau "audit production") mengaudit
+situs live milikmu bersama kodenya. Auditnya dibagi menjadi 40 paket kerja, dijalankan subagent secara bergelombang
+kalau engine-nya mendukung, menelusuri alur pengguna nyata di browser, dan memverifikasi ulang temuan critical dan
+high. Laporannya mengurutkan temuan dari Critical sampai Low, lengkap dengan matriks cakupan, backlog, dan timeline
+perbaikan. Skill ini hanya mengaudit: tidak mengubah kode, deploy, membayar, atau mengirim apa pun. Satu run penuh
+memakai banyak token.
+
 ### Sebelum meng-install kode orang lain
 
 `repo-scan` (`/repo-scan`, atau "repo ini aman di-install nggak?") memeriksa repo atau paket open source

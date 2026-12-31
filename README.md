@@ -912,6 +912,12 @@ cookie flags, CORS reflection with credentials, allowed methods, and sensitive p
 content-type, so an SPA's `200 text/html` for a missing file isn't mistaken for an exposed one. The hard bugs
 (auth, IDOR, logic) are then tested by hand against your target.
 
+For a whole-product check, `seeker-bug-hunter` (`/seeker-bug-hunter`, or "audit production") audits a live site you
+own together with its code. It splits the audit into 40 work packages, run by subagents in waves where the engine
+allows it, walks real user journeys in a browser, and has critical and high findings verified a second time. The
+report ranks findings from Critical to Low and comes with a coverage matrix, a backlog and a remediation timeline.
+It only audits: it does not change code, deploy, pay or send anything. A full run uses a lot of tokens.
+
 ### Before installing someone else's code
 
 `repo-scan` (`/repo-scan`, or "is this repo safe to install?") checks an open-source repo or package
