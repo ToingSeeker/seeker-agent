@@ -3457,6 +3457,7 @@ function sessions({ rows, count, total }) {
 const RUNS_FRESH_MS = 60_000;
 // A job's page shows this many replies; the older ones wait behind a row that opens them.
 const RUNS_SHOWN = 5;
+const LATEST_FILES = 12; // files shown on the newest run's card; the rest are in its full reply
 
 /** Asks the Mac for a job's saved replies, at most once in a few seconds. */
 function askRuns(id) {
@@ -3605,16 +3606,14 @@ function runTrouble(job, run) {
   return h('p', { class: `run-why ${run.ok ? 'warning' : 'danger'}` }, why);
 }
 
-/** The newest run, first on a job's page: how it went, what it says, its videos, and Reply. */
+/** The newest run, first on a job's page: how it went, what it says, every file it left (a video's cover and caption too), and Reply. */
 function latestCard(job, run, up) {
   const went = runResult(run);
   const held = state.cron.read.get(job.id);
   const read = run.file && held?.file === run.file ? held : null;
   // The cards need their pictures, which come with the whole reply: asked for once, and kept.
   if (up && run.file && run.files?.length && !read) askLatest(job.id, run.file);
-  const all = (read?.files ?? []).map((f, index) => ({ ...f, index }));
-  const videos = all.filter((f) => /^video\//.test(f.mime));
-  const shown = (videos.length ? videos : all).slice(0, 3);
+  const shown = (read?.files ?? []).slice(0, LATEST_FILES);
   const rest = (run.files?.length ?? 0) - shown.length;
   return h(
     'div',
@@ -3729,8 +3728,8 @@ function showRun({ text, job, file, files, report: at }) {
     title,
     h('div', { class: 'run-head' }, h('span', { class: `ico ${went.tone}`, icon: went.icon }), h('b', { class: went.tone }, went.word), h('span', { class: 'muted small' }, moment(run.at))),
     of ? runTrouble(of, run) : error && h('p', { class: 'run-why danger' }, error),
-    // A few files are in sight at once; more wait behind a line, so the report is what opens.
-    files?.length > 2 ? h('details', { class: 'more-box run-notes' }, h('summary', {}, leftBehind(files.map((f) => f.mime))), offered(files, { job, run: file })) : offered(files, { job, run: file }),
+    // In sight from the start; more than two can be folded away to get to the report.
+    files?.length > 2 ? h('details', { class: 'more-box run-notes', open: true }, h('summary', {}, leftBehind(files.map((f) => f.mime))), offered(files, { job, run: file })) : offered(files, { job, run: file }),
     h('div', { class: 'prose job-reply' }, prose(reply)),
     notes && h('details', { class: 'more-box run-notes' }, h('summary', {}, 'What it said while working'), h('div', { class: 'prose' }, prose(notes))),
     h(

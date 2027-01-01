@@ -1089,7 +1089,7 @@ kept awake while `seeker remote` runs. Stop it with Ctrl+C.
   at its top right: it copies that block exactly as written and says Copied for a moment.
 - **Schedule** — a tab of its own with the Mac's scheduled jobs: when each runs next and, on a line of its own,
   how its last run went. A run that answered but had actions refused says so in amber (*Done, 2 refused*). A job's
-  page opens with its latest result: a summary, its videos and **Reply**, which sends your answer with that report
+  page opens with its latest result: a summary, the files it left and **Reply**, which sends your answer with that report
   to the conversation of the job's folder, where approvals reach the phone. Below are **Run now**,
   **Pause**/**Resume**, the earlier runs, the settings and prompt (folded), **Edit** and **Remove**. In a full
   reply, what it said while working is folded under the report. **New** and **Edit** share one form: the days and
