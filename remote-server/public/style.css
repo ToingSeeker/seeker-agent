@@ -7181,15 +7181,20 @@ button.hero-bot:focus-visible {
 .run-why.danger {
   background: color-mix(in srgb, var(--sk-danger) 12%, transparent);
 }
-/* Within reach however long the reply is. */
+/* Within reach however long the reply is: two buttons floating low over the text, with nothing behind
+   them. Sticky stops at the sheet's own bottom padding, so that padding is taken back here. */
 .run-actions {
   position: sticky;
-  bottom: 0;
+  bottom: calc(max(12px, env(safe-area-inset-bottom) - 10px) - 18px - env(safe-area-inset-bottom));
   z-index: 1;
-  margin-bottom: 0;
-  padding: 18px 0 4px;
-  background: linear-gradient(transparent, var(--sk-bg) 35%);
-  box-shadow: 0 40px 0 var(--sk-bg); /* the sheet's own padding below, where the text would show again */
+  margin: 18px 0 calc(max(12px, env(safe-area-inset-bottom) - 10px) - 18px - env(safe-area-inset-bottom));
+  pointer-events: none; /* the gap between them belongs to the text */
+}
+.run-actions .btn {
+  pointer-events: auto;
+}
+.run-actions .btn:not(.primary) {
+  background: var(--sk-surface); /* solid, so the text passing under it does not show through its label */
 }
 /* A field is a pill; a box of several lines is not, or its corners eat the text. */
 .job-form .job-text {

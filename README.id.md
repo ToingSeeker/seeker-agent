@@ -338,7 +338,7 @@ dijaga agar tidak tidur selama `seeker remote` berjalan. Hentikan dengan Ctrl+C.
   di pojok kanan atasnya: isi blok itu disalin persis apa adanya, lalu tombolnya sebentar bertuliskan Copied.
 - **Schedule** — tab tersendiri berisi job terjadwal di Mac: kapan tiap job jalan berikutnya dan, di baris
   sendiri, bagaimana run terakhirnya. Run yang selesai tapi ada aksi yang ditolak ditandai kuning (*Done, 2
-  refused*). Halaman job dibuka dengan hasil terbarunya: ringkasan, video, dan **Reply**, yang mengirim jawabanmu
+  refused*). Halaman job dibuka dengan hasil terbarunya: ringkasan, file yang dihasilkan, dan **Reply**, yang mengirim jawabanmu
   beserta laporan itu ke percakapan folder job tersebut, tempat persetujuan muncul di HP. Di bawahnya ada
   **Run now**, **Pause**/**Resume**, run sebelumnya, pengaturan dan prompt (terlipat), **Edit**, dan **Remove**.
   Di balasan lengkap, catatan selama bekerja dilipat di bawah laporannya. **New** dan **Edit** memakai satu form:
