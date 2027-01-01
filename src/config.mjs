@@ -7,10 +7,12 @@ import { DEFAULT_HOTKEY, parseHotkeySetting } from './dive-overlay.mjs';
 import { parseProjects, parseTiers } from './orchestrator.mjs';
 
 export const VERSION = '0.4.0';
-// Under `node --test` with no SEEKER_HOME given, a scratch folder stands in: a test run must
-// never read or write the user's real settings, memory, skills or checkpoints.
+// In a test with no SEEKER_HOME given, a scratch folder stands in: a test run must never read or
+// write the user's real settings, memory, skills, jobs or checkpoints. A test file run directly
+// (`node test/x.test.mjs`, without --test) counts too: only its name says so.
+const TESTING = Boolean(process.env.NODE_TEST_CONTEXT) || /\.test\.mjs$/.test(process.argv[1] ?? '');
 export const HOME_DIR =
-  process.env.SEEKER_HOME || (process.env.NODE_TEST_CONTEXT ? fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-test-home-')) : path.join(os.homedir(), '.seeker'));
+  process.env.SEEKER_HOME || (TESTING ? fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-test-home-')) : path.join(os.homedir(), '.seeker'));
 const CONFIG_FILE = path.join(HOME_DIR, 'config.json');
 /** The folder name a working directory maps to under ~/.seeker (sessions, project memory). */
 export const projectSlug = (cwd) => cwd.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'root';

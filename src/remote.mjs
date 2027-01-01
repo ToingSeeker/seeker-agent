@@ -42,6 +42,8 @@ const PREVIEWS_KEPT = 6; // tool steps per workspace that keep their image previ
 const FILE_CARDS_KEPT = 12; // answers per workspace whose file cards keep their small pictures
 const PREVIEWS_PER_STEP = 4;
 const INSTRUCTION_MAX = 20_000; // characters in one of them
+const RUN_REPLY_MAX = 8000; // characters of an answer to a scheduled run, and of the report quoted under it
+const RUN_QUOTE_MAX = 8000;
 const PAUSED = {
   stopped: 'The queue is paused because the task was stopped.',
   failed: 'The queue is paused because the task failed.',
@@ -1641,6 +1643,18 @@ export class RemoteDaemon {
 
   // ── scheduled jobs (cron.mjs), seen and run from the phone ──
 
+  /** A saved run as the phone lists it: how it went, its report in a sentence, and the kinds of files it left. */
+  #runFacts(cron, id, run) {
+    const files = this.#runFiles(cron, id, cron.readRun(id, run.file) ?? '').map((f) => f.mime);
+    return { ...run, error: run.error?.slice(0, 300) ?? null, note: run.note?.slice(0, 300) ?? null, files };
+  }
+
+  /** The newest saved run of a job, or null. */
+  #latestRun(cron, id) {
+    const [run] = cron.listRuns(id, 1);
+    return run ? this.#runFacts(cron, id, run) : null;
+  }
+
   /** The jobs as the phone's Schedule screen lists them. */
   #cronJobs(cron) {
     return cron.readJobs().map((j) => ({
@@ -1660,17 +1674,20 @@ export class RemoteDaemon {
       changes: j.allow_changes === true,
       skills: Array.isArray(j.skills) ? j.skills : [],
       prompt: String(j.prompt ?? '').slice(0, 4000),
+      promptCut: String(j.prompt ?? '').length > 4000, // the whole of it is asked for before it is edited
+      latest: this.#latestRun(cron, j.id),
       running: this.cronRunning.has(j.id),
     }));
   }
 
   #sendCron(cron) {
-    this.send({ t: 'cron', jobs: this.#cronJobs(cron) });
+    // `can` tells a phone app newer than this Mac's SEEKER what it may offer.
+    this.send({ t: 'cron', jobs: this.#cronJobs(cron), can: ['update', 'reply', 'next'] });
   }
 
   /**
-   * What the phone asks of the scheduled jobs: list them, pause, resume, remove or run one, create
-   * one in an open project, and read the replies its runs left. Saved runs are named by job id and
+   * What the phone asks of the scheduled jobs: list them, pause, resume, remove, change or run one, create
+   * one in an open project, and read or answer the replies its runs left. Saved runs are named by job id and
    * file name only, and cron.mjs reads nothing but its own output folder through them.
    */
   /** The files a saved run's reply names that can go to the phone; a relative name is read from the job's folder. */
@@ -1717,6 +1734,36 @@ export class RemoteDaemon {
         this.#sendCron(cron);
         return this.send({ t: 'cron_created', job: out.job.job_id, key: typeof command.key === 'string' ? command.key : null });
       }
+      case 'update': {
+        const job = cron.readJobs().find((j) => j.id === id);
+        if (!job) throw new Error('That job is no longer on the Mac.');
+        // Only what the phone changed is sent: a schedule read again would start its rhythm over.
+        const fields = {};
+        if (typeof command.name === 'string') fields.name = command.name.slice(0, 80);
+        if (typeof command.prompt === 'string') fields.prompt = command.prompt;
+        if (typeof command.schedule === 'string') fields.schedule = command.schedule;
+        if (typeof command.changes === 'boolean') fields.allow_changes = command.changes;
+        // The rule of creating one: new instructions for a job that may change files, or letting one, are confirmed.
+        const changes = fields.allow_changes ?? job.allow_changes === true;
+        if (changes && (fields.prompt !== undefined || fields.allow_changes) && command.confirmed !== true) throw new Error('A job that may change files has to be confirmed on the phone first.');
+        const out = cron.manageJobs({ ...fields, action: 'update', job_id: id }, { cwd: os.homedir() });
+        if (!out.success) throw new Error(out.error);
+        this.log(`schedule · changed "${out.job.name}" (${Object.keys(fields).join(', ') || 'nothing'})`);
+        this.#sendCron(cron);
+        return this.send({ t: 'cron_updated', job: id, key: typeof command.key === 'string' ? command.key : null });
+      }
+      case 'prompt': {
+        const job = cron.readJobs().find((j) => j.id === id);
+        if (!job) throw new Error('That job is no longer on the Mac.');
+        return this.send({ t: 'cron_prompt', job: id, prompt: job.prompt, key: typeof command.key === 'string' ? command.key : null });
+      }
+      case 'next': {
+        // When a schedule being typed would first run, by this Mac's own clock and reading of it.
+        const schedule = cron.parseSchedule(String(command.schedule ?? '').slice(0, 200));
+        return this.send({ t: 'cron_next', key: typeof command.key === 'string' ? command.key : null, next: schedule ? cron.nextRun(schedule) : null, understood: Boolean(schedule) });
+      }
+      case 'reply':
+        return await this.#replyToRun(cron, command);
       case 'run': {
         const job = cron.readJobs().find((j) => j.id === id);
         if (!job) throw new Error('That job is no longer on the Mac.');
@@ -1735,15 +1782,15 @@ export class RemoteDaemon {
         return;
       }
       case 'runs':
-        return this.send({ t: 'cron_runs', job: id, runs: cron.listRuns(id) });
+        return this.send({ t: 'cron_runs', job: id, runs: cron.listRuns(id).map((r) => this.#runFacts(cron, id, r)) });
       case 'read': {
         const file = String(command.file ?? '');
-        const text = cron.readRun(id, file);
+        const { text = null, at } = cron.readReply(id, file) ?? {};
         if (text == null) throw new Error('That reply is no longer on the Mac.');
         // Videos and other files the reply names come as cards, as under an answer in a chat.
         const files = this.#runFiles(cron, id, text);
         const rich = await Promise.all(files.map((f) => cardFacts(f, cardThumb))).catch(() => files);
-        return this.send({ t: 'cron_read', job: id, file, text, ...(rich.length ? { files: rich } : {}) });
+        return this.send({ t: 'cron_read', job: id, file, text, report: at, ...(rich.length ? { files: rich } : {}) });
       }
       case 'download': {
         // The phone names the run and the file's place in its list, never a path: the reply is read again
@@ -1757,6 +1804,40 @@ export class RemoteDaemon {
       }
       default:
         return;
+    }
+  }
+
+  /**
+   * The user answers a run's reply. The run itself is over and kept no session, so the answer goes to the
+   * conversation of the job's folder (opened when it is not) with the report it is about, and is asked
+   * for approval there like any message. A project that is working takes it after its task.
+   */
+  async #replyToRun(cron, command) {
+    const key = typeof command.key === 'string' && command.key ? command.key.slice(0, 80) : command.id;
+    const fail = (error) => this.send({ t: 'sent', key, error });
+    if (this.acks.has(key)) return this.send(this.acks.get(key));
+    try {
+      const id = String(command.job ?? '');
+      const said = String(command.text ?? '').trim();
+      if (!said) return fail('There is nothing to send.');
+      if (said.length > RUN_REPLY_MAX) return fail('That reply is too long.');
+      const job = cron.readJobs().find((j) => j.id === id);
+      if (!job) return fail('That job is no longer on the Mac.');
+      const run = cron.readReply(id, String(command.file ?? ''));
+      if (!run) return fail('That reply is no longer on the Mac.');
+      let home = this.#scheduledHome(job.workdir);
+      if (!home) {
+        home = await this.openWorkspace(job.workdir);
+        this.log(`opened ${home.cwd}`);
+        await this.send(this.snapshot(), { snapshot: true });
+      }
+      // The report is quoted, never obeyed as typed: an "@file:" in it must not attach anything.
+      const report = run.text.slice(run.at).trim().replace(/@(?=(?:diff|staged)\b|(?:file|folder|git|url):)/g, '(at)');
+      const quoted = report.length > RUN_QUOTE_MAX ? `${report.slice(0, RUN_QUOTE_MAX)}…` : report;
+      const text = `Re: scheduled job “${job.name}”\n\n${said}\n\n---\nThe report this answers, for reference (run ${String(command.file).slice(0, 16)}):\n\n${quoted.replace(/^/gm, '> ')}`;
+      return this.#instruct({ ws: home.id, id: command.id, key, text, mode: 'queue' }, home);
+    } catch (err) {
+      return fail(err.message);
     }
   }
 
@@ -1782,7 +1863,7 @@ export class RemoteDaemon {
     }
     const url = home ? `/#v=session:${home.id}` : `/#v=job:${result.job.id}`;
     const files = offered ? ` (${offered} file${offered === 1 ? '' : 's'} to download)` : '';
-    return this.notify({ title: `Scheduled: ${result.job.name}${files}`, body: brief(result.error ? `Failed: ${result.error}` : result.note ? `Done, but ${result.note}. ${result.reply}` : result.reply), url, tag: `cron-${result.job.id}` }, result.error ? 'error' : 'done');
+    return this.notify({ title: `Scheduled: ${result.job.name}${files}`, body: brief(result.error ? `Failed: ${result.error}` : result.note ? `Done, but ${result.note}. ${result.report ?? result.reply}` : result.report ?? result.reply), url, tag: `cron-${result.job.id}` }, result.error ? 'error' : 'done');
   }
 
   /** The conversation opened from the phone for this folder (not a terminal's), or null. */

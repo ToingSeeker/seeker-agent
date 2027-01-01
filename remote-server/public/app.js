@@ -17,6 +17,7 @@ import { MOODS, SUCCESS_FOR, Steady, badgeCount, mood as moodOf } from './robot.
 import { EndOfSpeech, latestReply, offeredVoices, pickVoice, planIn, sentences, speakable, speechLang, voiceChoice } from './converse.js';
 import { CHARACTERS, CHARACTER_SETTING, CHOICES, FACES, PROJECT_CHARACTERS, characterLabel, characterSettingFor, drawCharacter, pickCharacter, readProjectCharacters } from './characters.js';
 import { cardPicture, fileKind, filesSummary, folderOf, pdfPages, plainName, playTime, previewKind, splitName, splitSent, typeName } from './files.js';
+import { DAYS, EVERY, everyLabel, leftBehind, readRhythm, rhythmLabel, runResult, writeRhythm } from './schedule.js';
 import { clearKept, forget, kept, keptList, keptSize, store as keepFile } from './keep.js';
 import { ACTIVE_KEY, AFTER_OPTIONS, DEFAULT_AFTER, LOCKOUT_TRIES, PIN_LENGTH, afterLabel, checkPin, cleared, dueToLock, failed, lockedOut, makePin, readLock, sameId, triesLeft, userVerified, writeLock } from './lock.js';
 
@@ -201,10 +202,11 @@ const state = {
   locked: false, // the app lock is up: nothing behind it is shown until Face ID or the PIN
   faceIdAvailable: null, // this phone can unlock with Face ID / Touch ID (null: not known yet)
   // Scheduled jobs on the Mac. jobs: null until the Mac has sent them; runs: job id → its saved replies;
-  // reading: the reply this phone asked to open; making: the key of a job this phone is creating;
+  // reading: the reply this phone asked to open; making: { key, slot } of a job this phone is creating or changing;
+  // read: job id → its newest reply read, with its files; can: what the Mac's SEEKER offers beyond listing and running;
   // running: job id → when this phone pressed Run now, so only it hears "nothing to report";
   // runsAt: job id → when its replies came, so a list kept while the phone slept is asked for again.
-  cron: { jobs: null, asked: 0, runs: new Map(), runsAt: new Map(), runsAsked: null, runsAskedAt: 0, reading: null, making: null, running: new Map() },
+  cron: { jobs: null, asked: 0, runs: new Map(), runsAt: new Map(), runsAsked: null, runsAskedAt: 0, reading: null, making: null, running: new Map(), read: new Map(), readAsked: null, can: [] },
   // Each project's checklist as the Mac last sent it: workspace id → { list (null: none yet), seen, at }.
   // `seen` is the version the project's meta named when it came, so a new one there means ask again.
   checklists: new Map(),
@@ -317,15 +319,20 @@ async function command(type, fields = {}, { id = crypto.randomUUID(), quiet = fa
  * counts as sent before that answer. Sending again with the same `key` cannot make it happen twice.
  */
 function instruct(ws, text, mode, key) {
+  return answered(key, () => command('instruct', { ws, text, mode, key }, { quiet: true }));
+}
+
+/** Sends something with `send` and resolves with the Mac's answer to `key`, or { error } when none comes. */
+function answered(key, send, ms = 12_000) {
   return new Promise((resolve) => {
     const finish = (result) => {
       clearTimeout(timer);
       acks.delete(key);
       resolve(result);
     };
-    const timer = setTimeout(() => finish({ error: 'Your Mac did not confirm it, so it may not have arrived. Try again.' }), 12_000);
+    const timer = setTimeout(() => finish({ error: 'Your Mac did not confirm it, so it may not have arrived. Try again.' }), ms);
     acks.set(key, finish);
-    command('instruct', { ws, text, mode, key }, { quiet: true }).then((taken) => taken || finish({ error: state.linked && state.online ? 'Could not send it.' : 'Your Mac is not connected. Nothing was sent.' }));
+    send().then((taken) => taken || finish({ error: state.linked && state.online ? 'Could not send it.' : 'Your Mac is not connected. Nothing was sent.' }));
   });
 }
 
@@ -395,6 +402,7 @@ function apply(event) {
     case 'cron':
       if (Array.isArray(event.jobs)) {
         state.cron.jobs = event.jobs;
+        state.cron.can = Array.isArray(event.can) ? event.can : [];
         // The Mac says which jobs run. A Run now it no longer counts as running ended while this phone
         // was not listening (its cron_done never came), so it stops showing "Running…".
         for (const [id, pressed] of state.cron.running) if (Date.now() - pressed > 5000 && !event.jobs.some((j) => j.id === id && j.running)) state.cron.running.delete(id);
@@ -407,12 +415,27 @@ function apply(event) {
       if (Array.isArray(event.runs)) state.cron.runs.set(event.job, event.runs), state.cron.runsAt.set(event.job, Date.now());
       if (state.cron.runsAsked === event.job) state.cron.runsAsked = null;
       break;
-    case 'cron_read':
+    case 'cron_read': {
+      // The newest reply is kept for the job's page; an older one opened from the list does not replace it.
+      const held = state.cron.read.get(event.job);
+      if (!held || held.file <= event.file) state.cron.read.set(event.job, event);
       // Every phone gets it; only the one that asked for this reply opens it.
       if (state.cron.reading?.key === `${event.job}/${event.file}` && Date.now() - state.cron.reading.at < 30_000) (state.cron.reading = null), showRun(event);
       break;
+    }
     case 'cron_created':
-      if (state.cron.making && event.key === state.cron.making) (state.cron.making = null), closeSheet(), toast('Scheduled.'), go({ name: 'job', id: event.job });
+    case 'cron_updated':
+      if (state.cron.making && event.key === state.cron.making.key) {
+        keepDraft(state.cron.making.slot, null);
+        state.cron.making = null;
+        closeSheet();
+        toast(event.t === 'cron_created' ? 'Scheduled.' : 'Saved.');
+        if (event.t === 'cron_created') go({ name: 'job', id: event.job });
+      }
+      break;
+    case 'cron_next':
+    case 'cron_prompt':
+      acks.get(event.key)?.(event);
       break;
     case 'cron_done': {
       const asked = state.cron.running.get(event.job);
@@ -422,7 +445,7 @@ function apply(event) {
       state.cron.runsAt.delete(event.job);
       state.cron.runsAsked = null;
       if (state.view.name === 'job' && state.view.id === event.job) askRuns(event.job);
-      if (asked && Date.now() - asked < 30 * 60_000) toast(event.error ? `${event.name} failed: ${event.error}` : event.note ? `${event.name} finished, but ${event.note}.` : event.silent ? `${event.name}: nothing to report.` : `${event.name} finished. Its reply is under Replies.`);
+      if (asked && Date.now() - asked < 30 * 60_000) toast(event.error ? `${event.name} failed: ${event.error}` : event.note ? `${event.name} finished, but ${event.note}.` : event.silent ? `${event.name}: nothing to report.` : `${event.name} finished. Its reply is on the job\u2019s page.`);
       break;
     }
     case 'pong': {
@@ -558,10 +581,12 @@ async function pair(input) {
 function signOut(message = '') {
   streamAbort?.abort();
   localStorage.removeItem('seeker.secret');
+  localStorage.removeItem(JOB_DRAFTS);
   clearKept(); // files from the Mac kept here go with the pairing
   state.keptInfo = undefined;
   keptPaths = null;
   transfers.clear();
+  Object.assign(state.cron, { jobs: null, asked: 0, runs: new Map(), runsAt: new Map(), read: new Map(), can: [] });
   Object.assign(state, { secret: null, token: null, key: null, since: 0, linked: false, online: false, device: null, workspaces: new Map(), approvals: [], error: message, view: { name: 'home' }, latency: null, lastEntryAt: null });
   // Nothing of the old pairing stays on this phone: no number on the icon, and no more pushes from that Mac
   // (its next one is refused, and the Mac forgets this phone).
@@ -2269,7 +2294,7 @@ function copyWords(words, name) {
 function offered(files, from) {
   if (!Array.isArray(files) || !files.length) return null;
   loadKept();
-  const rows = files.map((f, index) => fileRow(f, { kind: 'download', ...from, index, name: f.name, where: f.file, bytes: f.bytes, mime: f.mime }));
+  const rows = files.map((f, index) => fileRow(f, { kind: 'download', ...from, index: f.index ?? index, name: f.name, where: f.file, bytes: f.bytes, mime: f.mime }));
   if (rows.length === 1) return h('div', { class: 'fgroup single' }, rows);
   return h('section', { class: 'fgroup', 'aria-label': 'Generated files' }, h('div', { class: 'fghead' }, h('span', { class: 'ico', icon: 'file' }), h('span', {}, h('span', { class: 'fgtitle' }, 'GENERATED FILES'), h('span', { class: 'fgsub' }, filesSummary(files, fileSize)))), h('div', { class: 'fglist' }, rows));
 }
@@ -3477,19 +3502,43 @@ function moment(iso) {
   return `${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} ${clock}`;
 }
 
-/** How a job stands, as a word and a tone for the end of its row. */
+/** How a job stands now, apart from how its last run went; nothing for one that simply waits for its time. */
 function jobState(job) {
   if (job.running || state.cron.running.has(job.id)) return ['Running', 'warning'];
-  if (job.state === 'completed') return ['Done', ''];
+  if (job.state === 'completed') return ['Finished', ''];
   if (!job.enabled) return ['Paused', ''];
-  if (job.status === 'error') return ['Failed', 'danger'];
-  return ['On', 'success'];
+  return [null, ''];
 }
 
+/** A job's newest run. A Mac whose SEEKER is older than this app does not send it: made from what it does send. */
+function latestRun(job) {
+  const listed = state.cron.runs.get(job.id)?.[0];
+  if (listed && (!job.latest || listed.at >= job.latest.at)) return { ...listed, note: listed.note ?? (listed.ok ? job.note : null), error: listed.error ?? (listed.ok ? null : job.error) };
+  if (job.latest !== undefined) return job.latest;
+  return job.last && job.status ? { file: null, at: job.last, ok: job.status !== 'error', error: job.error, note: job.note } : null;
+}
+
+const nextText = (job) => (job.enabled && job.next ? `Next ${moment(job.next)}` : job.state === 'completed' ? 'No more runs' : 'Not running');
+
+/** One job: its name, when it runs, and how its last run went, each on its own line. */
 function jobRow(job) {
   const [word, tone] = jobState(job);
-  const next = job.enabled && job.next ? `next ${moment(job.next)}` : job.state === 'completed' ? `ran ${moment(job.last)}` : 'not running';
-  return row(job.status === 'error' ? 'alert' : job.enabled ? 'clock' : 'hourglass', job.name, word, { tone, sub: `${job.schedule} · ${next}${job.changes ? ' · may change files' : ''}`, onclick: () => go({ name: 'job', id: job.id, from: { name: 'schedule' } }) });
+  const run = latestRun(job);
+  const went = run && runResult(run);
+  return h(
+    'button',
+    { class: 'row job-row', onclick: () => go({ name: 'job', id: job.id, from: { name: 'schedule' } }) },
+    h(
+      'span',
+      { class: 'grow' },
+      h('span', { class: 'job-top' }, h('span', { class: 'label line' }, job.name), word && h('span', { class: `value ${tone}` }, word)),
+      h('span', { class: 'job-line' }, h('span', { class: 'ico', icon: 'clock' }), h('span', {}, nextText(job), h('span', { class: 'quiet' }, ` · ${rhythmLabel(job.schedule)}`))),
+      went
+        ? h('span', { class: `job-line ${went.tone}` }, h('span', { class: 'ico', icon: went.icon }), h('span', {}, [went.word, leftBehind(run.files, true)].filter(Boolean).join(' · '), h('span', { class: 'quiet' }, ` · ${moment(run.at)}`)))
+        : h('span', { class: 'job-line' }, h('span', { class: 'ico', icon: 'hourglass' }), h('span', { class: 'quiet' }, 'Has not run yet')),
+    ),
+    h('span', { class: 'chev', icon: 'chevron' }),
+  );
 }
 
 function schedule() {
@@ -3530,9 +3579,59 @@ function runRows(job, runs, up) {
   const older = runs.length - RUNS_SHOWN;
   const shown = older > 0 && !state.view.older ? runs.slice(0, RUNS_SHOWN) : runs;
   return [
-    ...shown.map((r) => row(r.ok ? 'done' : 'alert', moment(r.at), r.ok ? null : 'Failed', { tone: r.ok ? '' : 'danger', sub: ago(Date.parse(r.at)), onclick: up ? () => openRun(job, r) : null })),
+    ...shown.map((r) => runRow(job, r, up)),
     older > 0 && foldRow('older', 'clock', state.view.older ? 'Show fewer' : `Show ${older} older`),
   ];
+}
+
+/** One earlier run: when, how it went, what it left and its report's first words. */
+function runRow(job, run, up) {
+  const went = runResult(run);
+  const facts = [went.key !== 'done' && went.word, leftBehind(run.files)].filter(Boolean).join(' · ');
+  return h(
+    up ? 'button' : 'div',
+    { class: 'row run-row', onclick: up ? () => openRun(job, run) : null },
+    h('span', { class: `ico ${went.tone}`, icon: went.icon }),
+    h('span', { class: 'grow' }, h('span', { class: 'label' }, moment(run.at)), facts && h('span', { class: `sub ${went.key === 'done' ? '' : went.tone}` }, facts), (run.summary || run.error) && h('span', { class: 'sub line' }, run.summary || run.error)),
+    up && h('span', { class: 'chev', icon: 'chevron' }),
+  );
+}
+
+/** What was refused or went wrong in a run, and what to do about it. */
+function runTrouble(job, run) {
+  if (run.ok && !run.note) return null;
+  const refused = /refused/.test(run.error ?? run.note ?? '');
+  const why = !refused ? (run.error ?? run.note) : job.changes ? 'Risky commands and files outside its folder need your approval, and nobody is there to give it during a run. Reply to go on with it: the approval then comes to this phone.' : 'This job is read-only. Let it change files under Settings, or reply to go on with it in a conversation.';
+  return h('p', { class: `run-why ${run.ok ? 'warning' : 'danger'}` }, why);
+}
+
+/** The newest run, first on a job's page: how it went, what it says, its videos, and Reply. */
+function latestCard(job, run, up) {
+  const went = runResult(run);
+  const held = state.cron.read.get(job.id);
+  const read = run.file && held?.file === run.file ? held : null;
+  // The cards need their pictures, which come with the whole reply: asked for once, and kept.
+  if (up && run.file && run.files?.length && !read) askLatest(job.id, run.file);
+  const all = (read?.files ?? []).map((f, index) => ({ ...f, index }));
+  const videos = all.filter((f) => /^video\//.test(f.mime));
+  const shown = (videos.length ? videos : all).slice(0, 3);
+  const rest = (run.files?.length ?? 0) - shown.length;
+  return h(
+    'div',
+    { class: `job-latest ${went.tone}` },
+    h('div', { class: 'run-head' }, h('span', { class: `ico ${went.tone}`, icon: went.icon }), h('b', { class: went.tone }, went.word), h('span', { class: 'muted small' }, moment(run.at))),
+    run.summary && h('p', { class: 'run-summary' }, run.summary),
+    runTrouble(job, run),
+    shown.length ? offered(shown, { job: job.id, run: run.file }) : run.files?.length > 0 && up && h('p', { class: 'muted small' }, `Getting ${leftBehind(run.files)}…`),
+    shown.length > 0 && rest > 0 && h('p', { class: 'muted small' }, `${rest} more file${rest === 1 ? '' : 's'} in the full reply`),
+    run.file &&
+      h(
+        'div',
+        { class: 'actions even' },
+        state.cron.can.includes('reply') && h('button', { class: 'btn primary', disabled: !up, onclick: () => replyToRun(job, run) }, h('span', { icon: 'pencil' }), 'Reply'),
+        h('button', { class: 'btn', disabled: !up && !read, onclick: () => openRun(job, run) }, 'Full reply'),
+      ),
+  );
 }
 
 function jobView(job) {
@@ -3563,117 +3662,255 @@ function jobView(job) {
     if (on && !confirm(`Let “${job.name}” write and edit files and run ordinary commands in ${job.folder}, by itself, every time it runs? Risky commands are still never run.`)) return;
     command('cron', { action: 'changes', job: job.id, on, confirmed: on });
   };
+  const latest = latestRun(job);
+  const earlier = runs?.filter((r) => r.file !== latest?.file);
+  const edit = state.cron.can.includes('update');
   return [
-    top(job.name, job.schedule),
-    h(
-      'div',
-      { class: 'group' },
-      row('pulse', 'State', word, { tone, sub: job.status === 'error' && job.error ? `Last run failed: ${job.error}` : job.note ? `Last run done, but ${job.note}` : null }),
-      row('clock', 'Next run', job.enabled ? moment(job.next) : '—'),
-      row('timer', 'Last run', job.last ? moment(job.last) : 'Not yet', { sub: job.times ? `${job.runs} of ${job.times} scheduled runs` : null }),
-      row('folder', 'Runs in', null, { sub: job.folder }),
-      row(job.changes ? 'pencil' : 'eye', job.changes ? 'May change files' : 'Read-only', up ? 'Change' : null, { sub: job.changes ? 'It can write and edit files and run ordinary commands in its folder. Risky commands are never run.' : 'It reads and reports; it does not change files. Tap to let it.', onclick: up ? setChanges : null }),
-      job.skills.length > 0 && row('bolt', 'Skills', job.skills.join(', ')),
-      foldRow('prompt', 'file', 'Prompt', job.prompt.trim().split('\n')[0]),
-      state.view.prompt && h('div', { class: 'job-prompt' }, copyButton(job.prompt), h('div', { class: 'prose' }, prose(job.prompt))),
-    ),
+    top(job.name, `${rhythmLabel(job.schedule)} · ${nextText(job)}`),
+    section('LATEST RESULT', running ? h('span', { class: 'value warning' }, 'Running now…') : word && h('span', { class: 'muted small' }, word)),
+    latest ? latestCard(job, latest, up) : h('div', { class: 'empty' }, running ? 'Its first reply shows here when it is done.' : !runs && !up ? 'Your Mac is offline.' : 'No result yet. Run now to see one.'),
     h(
       'div',
       { class: 'actions even' },
-      h('button', { class: 'btn primary', disabled: !up || running, onclick: run }, h('span', { icon: 'play' }), running ? 'Running…' : 'Run now'),
+      h('button', { class: 'btn', disabled: !up || running, onclick: run }, h('span', { icon: 'play' }), running ? 'Running…' : 'Run now'),
       job.state !== 'completed' && h('button', { class: 'btn', disabled: !up, onclick: job.enabled ? act('pause', 'Paused.') : act('resume', 'Resumed.') }, job.enabled ? 'Pause' : 'Resume'),
     ),
-    section('REPLIES', runs?.length ? h('span', { class: 'muted small' }, String(runs.length)) : null),
-    !runs
-      ? h('div', { class: 'empty' }, up ? 'Asking your Mac…' : 'Your Mac is offline.')
-      : runs.length
-        ? h('div', { class: 'group' }, runRows(job, runs, up))
-        : h('div', { class: 'empty' }, 'No replies yet. Run now to see one.'),
-    h('button', { class: 'btn quiet danger', disabled: !up, onclick: remove }, 'Remove this job'),
-  ];
+    earlier?.length > 0 && [section('EARLIER RUNS', h('span', { class: 'muted small' }, String(earlier.length))), h('div', { class: 'group' }, runRows(job, earlier, up))],
+    section('JOB'),
+    h(
+      'div',
+      { class: 'group' },
+      foldRow('settings', 'sliders', 'Settings', job.changes ? 'May change files' : 'Read-only'),
+      state.view.settings && [
+        row('clock', 'Runs', rhythmLabel(job.schedule), { sub: job.times ? `${job.runs} of ${job.times} scheduled runs` : null }),
+        row('folder', 'Runs in', null, { sub: job.folder }),
+        row(job.changes ? 'pencil' : 'eye', job.changes ? 'May change files' : 'Read-only', up ? 'Change' : null, { sub: job.changes ? 'It can write and edit files and run ordinary commands in its folder. Risky commands are never run.' : 'It reads and reports; it does not change files. Tap to let it.', onclick: up ? setChanges : null }),
+        job.skills.length > 0 && row('bolt', 'Skills', job.skills.join(', ')),
+      ],
+      foldRow('prompt', 'file', 'Prompt', job.prompt.trim().split('\n')[0]),
+      state.view.prompt && h('div', { class: 'job-prompt' }, copyButton(job.prompt), h('div', { class: 'prose' }, prose(job.prompt))),
+    ),
+    h('div', { class: 'actions even' }, edit && h('button', { class: 'btn', disabled: !up, onclick: () => editJob(job) }, h('span', { icon: 'pencil' }), 'Edit'), h('button', { class: 'btn quiet danger', disabled: !up, onclick: remove }, 'Remove')),
+  ].flat();
 }
 
-/** Asks the Mac for one saved reply; it opens in a sheet when it arrives (see showRun). */
+/** Asks for the newest reply without opening it, so its files show on the job's page; once in a while at most. */
+function askLatest(id, file) {
+  const key = `${id}/${file}`;
+  const asked = state.cron.readAsked;
+  if (asked?.key === key && Date.now() - asked.at < 15_000) return;
+  state.cron.readAsked = { key, at: Date.now() };
+  command('cron', { action: 'read', job: id, file }, { quiet: true });
+}
+
+/** Opens one saved reply: at once when this phone has it, else when the Mac sends it (see showRun). */
 function openRun(job, run) {
+  const held = state.cron.read.get(job.id);
+  if (held && held.file === run.file) return showRun(held);
   state.cron.reading = { key: `${job.id}/${run.file}`, at: Date.now(), name: job.name };
   command('cron', { action: 'read', job: job.id, file: run.file }).then((ok) => ok && toast('Opening…'));
 }
 
-/** A saved reply: "# name", "<time> · ok|ok · note: …|failed: …", then what the run answered, and the files it named. */
-function showRun({ text, job, file, files }) {
+/**
+ * A saved reply: "# name", "<time> · ok|ok · note: …|failed: …", then what the run answered. Its files come
+ * first, then the report; what it said while working (up to `report`) is folded under it.
+ */
+function showRun({ text, job, file, files, report: at }) {
   const [, title = 'Reply', status = '', body = text] = /^# (.*)\n\n(.*)\n\n([\s\S]*)$/.exec(String(text).trimEnd() + '\n') ?? [];
-  const reply = body.trim();
-  const failed = / · failed: /.test(status);
-  const note = !failed && status.includes(' · note: ') ? status.split(' · note: ')[1] : '';
-  const when = status.split(' · ')[0];
+  const start = status ? `# ${title}\n\n${status}\n\n`.length : 0; // where the body starts in `text`, as `report` counts from there
+  const split = Number.isInteger(at) && at > start ? at - start : 0;
+  const reply = body.slice(split).trim();
+  const notes = body.slice(0, split).trim();
+  const error = status.split(' · failed: ')[1] ?? null;
+  const run = { ok: error === null, error, note: error === null ? (status.split(' · ok · note: ')[1] ?? null) : null, file, at: status.split(' · ')[0] };
+  const went = runResult(run);
+  const of = state.cron.jobs?.find((j) => j.id === job);
   sheet(
     title,
-    h('p', { class: `muted small${failed ? ' run-failed' : note ? ' run-note' : ''}` }, `${moment(when)}${failed ? ` · ${status.split(' · failed: ')[1]}` : note ? ` · done, but ${note}` : ''}`),
+    h('div', { class: 'run-head' }, h('span', { class: `ico ${went.tone}`, icon: went.icon }), h('b', { class: went.tone }, went.word), h('span', { class: 'muted small' }, moment(run.at))),
+    of ? runTrouble(of, run) : error && h('p', { class: 'run-why danger' }, error),
+    // A few files are in sight at once; more wait behind a line, so the report is what opens.
+    files?.length > 2 ? h('details', { class: 'more-box run-notes' }, h('summary', {}, leftBehind(files.map((f) => f.mime))), offered(files, { job, run: file })) : offered(files, { job, run: file }),
     h('div', { class: 'prose job-reply' }, prose(reply)),
-    offered(files, { job, run: file }),
-    h('div', { class: 'actions even' }, h('button', { class: 'btn', onclick: async () => toast((await copyText(reply)) ? 'Copied.' : 'Could not copy. Press and hold the text instead.') }, h('span', { icon: 'copy' }), 'Copy reply'), h('button', { class: 'btn quiet', onclick: closeSheet }, 'Close')),
+    notes && h('details', { class: 'more-box run-notes' }, h('summary', {}, 'What it said while working'), h('div', { class: 'prose' }, prose(notes))),
+    h(
+      'div',
+      { class: 'actions even run-actions' },
+      of && state.cron.can.includes('reply') && h('button', { class: 'btn primary', onclick: () => replyToRun(of, run) }, h('span', { icon: 'pencil' }), 'Reply'),
+      h('button', { class: 'btn', onclick: async () => toast((await copyText(reply)) ? 'Copied.' : 'Could not copy. Press and hold the text instead.') }, h('span', { icon: 'copy' }), 'Copy'),
+    ),
   );
   $('toast').hidden = true; // "Opening…" has been answered
 }
 
-// Ready-made rhythms for the new-job sheet; the Mac reads them (cron.mjs parseSchedule) like typed ones.
-const RHYTHMS = [
-  ['Every day', (t) => `every day at ${t}`],
-  ['Weekdays', (t) => `weekdays at ${t}`],
-  ['Every Monday', (t) => `every monday ${t}`],
-  ['Every hour', () => 'every 1h'],
-  ['Once, in 1 hour', () => 'in 1h'],
-  ['Other…', null],
-];
+/** Answers a run: the words go to the conversation of the job's folder with the report they are about, and this phone follows. */
+function replyToRun(job, run) {
+  const slot = `reply:${job.id}/${run.file}`;
+  const box = h('textarea', { class: 'field job-text', rows: '4', placeholder: 'What should SEEKER do about this result?', 'aria-label': 'Your reply', oninput: () => keepDraft(slot, { text: box.value }) });
+  box.value = jobDrafts()[slot]?.text ?? '';
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Send');
+  const key = crypto.randomUUID(); // one reply, however often it is tried
+  const send = async (e) => {
+    e.preventDefault();
+    if (!box.value.trim()) return box.focus();
+    submit.disabled = true;
+    submit.textContent = 'Sending…';
+    const got = await answered(key, () => command('cron', { action: 'reply', job: job.id, file: run.file, text: box.value.trim(), key }, { quiet: true }), 25_000);
+    if (got.error) {
+      submit.disabled = false;
+      submit.textContent = 'Send';
+      return toast(got.error);
+    }
+    keepDraft(slot, null);
+    if (box.isConnected) closeSheet();
+    toast(got.as === 'queued' ? 'Queued: it starts after the task in progress.' : 'Sent.');
+    if (state.workspaces.has(got.ws)) go({ name: 'session', ws: got.ws });
+  };
+  sheet(`Reply to ${job.name}`, h('form', { class: 'job-form', onsubmit: send }, h('p', { class: 'muted small' }, `Goes to the conversation in ${job.folder}, with the report from ${moment(run.at)}. What needs approval is asked there.`), box, h('div', { class: 'actions' }, submit)));
+  box.focus();
+}
+
+// What was typed in the job forms and not sent, by form: 'new', a job's id, or 'reply:<job>/<run>'.
+// Kept on this phone, so a tap beside the sheet or a closed app loses nothing; it goes with the pairing.
+const JOB_DRAFTS = 'seeker.cron.drafts';
+function jobDrafts() {
+  try {
+    return JSON.parse(stored(JOB_DRAFTS, '{}')) ?? {};
+  } catch {
+    return {};
+  }
+}
+function keepDraft(slot, draft) {
+  const all = jobDrafts();
+  delete all[slot];
+  const kept = Object.entries(draft ? { ...all, [slot]: draft } : all).slice(-8);
+  store(JOB_DRAFTS, JSON.stringify(Object.fromEntries(kept)));
+}
 
 function newJob() {
   const projects = [...state.workspaces.values()].map((w) => w.meta).filter((m) => m.id);
   if (!projects.length) return toast('Open a project first: a job runs in a project folder.');
   const current = state.workspaces.get(state.lastSession)?.meta ?? projects[0];
-  const project = h('select', { class: 'field', 'aria-label': 'Project' }, projects.map((m) => h('option', { value: m.id, selected: m.id === current.id }, `${m.name} — ${m.path ?? ''}`)));
-  const name = h('input', { class: 'field', placeholder: 'Name (optional)', maxlength: '80', 'aria-label': 'Name' });
-  const prompt = h('textarea', { class: 'field job-text', rows: '5', placeholder: 'What should SEEKER do each time? It starts fresh, so say everything it needs.', 'aria-label': 'Prompt' });
-  const rhythm = h('select', { class: 'field', 'aria-label': 'How often' }, RHYTHMS.map(([label], i) => h('option', { value: String(i) }, label)));
-  const time = h('input', { class: 'field', type: 'time', value: '09:00', 'aria-label': 'At' });
-  const other = h('input', { class: 'field', hidden: true, placeholder: 'every 2h · in 30m · mon,wed 14:00 · 0 9 * * *', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-label': 'Schedule' });
-  const changes = h('input', { type: 'checkbox' });
-  const shape = () => {
-    const make = RHYTHMS[Number(rhythm.value)][1];
-    other.hidden = Boolean(make);
-    time.hidden = !make || make.length === 0;
-  };
-  rhythm.addEventListener('change', shape);
-  shape();
-  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Schedule');
-  const create = async (e) => {
-    e.preventDefault();
-    const make = RHYTHMS[Number(rhythm.value)][1];
-    const when = make ? make(time.value || '09:00') : other.value.trim();
-    if (!prompt.value.trim()) return prompt.focus();
-    if (!when) return other.focus();
-    // It will change files later with nobody watching: said plainly, and asked once more.
-    if (changes.checked && !confirm('This job may write and edit files and run ordinary commands in its folder, by itself, every time it runs. Risky commands are still never run. Schedule it?')) return;
+  jobForm({ slot: 'new', title: 'New scheduled job', projects, start: { ws: current.id, name: '', prompt: '', kind: 'days', days: [...DAYS], time: '09:00', minutes: 60, at: '', text: '', changes: false } });
+}
+
+/** The same form on a job that exists. A long prompt arrives cut in the list, so the whole of it is asked for first. */
+async function editJob(job) {
+  let prompt = job.prompt;
+  if (job.promptCut) {
     const key = crypto.randomUUID();
-    state.cron.making = key;
+    const got = await answered(key, () => command('cron', { action: 'prompt', job: job.id, key }, { quiet: true }));
+    if (typeof got.prompt !== 'string') return toast(got.error ?? 'Could not get the prompt from your Mac.');
+    prompt = got.prompt;
+  }
+  const rhythm = readRhythm(job.schedule);
+  const local = (iso) => (iso ? new Date(Date.parse(iso) - new Date(iso).getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : '');
+  jobForm({ slot: job.id, title: `Edit ${job.name}`, job, start: { name: job.name, prompt, kind: 'days', days: [...DAYS], time: '09:00', minutes: 60, at: rhythm.kind === 'once' ? local(job.next) : '', text: '', changes: job.changes, ...rhythm } });
+}
+
+const KINDS = [['days', 'On days'], ['every', 'Repeat'], ['once', 'Once'], ['custom', 'Custom']];
+
+/** The form for a new job and for changing one. `start` holds what it opens with; a draft left earlier wins over it. */
+function jobForm({ slot, title, start, job = null, projects = [] }) {
+  const draft = jobDrafts()[slot];
+  const v = { ...start, ...draft };
+  if (!job && !projects.some((m) => m.id === v.ws)) v.ws = start.ws; // the draft's project was closed since
+  const keep = () => keepDraft(slot, JSON.stringify(v) === JSON.stringify(start) ? null : v);
+  const labelled = (label, ...fields) => h('label', { class: 'job-field' }, h('span', { class: 'job-label' }, label), ...fields);
+  const field = (tag, key, attrs) => {
+    const el = h(tag, { class: 'field', ...attrs, oninput: () => ((v[key] = el.value), keep(), key !== 'name' && key !== 'prompt' && ask()) });
+    el.value = v[key] ?? '';
+    return el;
+  };
+  const project = !job && h('select', { class: 'field', onchange: (e) => ((v.ws = e.target.value), keep()) }, projects.map((m) => h('option', { value: m.id, selected: m.id === v.ws }, `${m.name} — ${m.path ?? ''}`)));
+  const prompt = field('textarea', 'prompt', { class: 'field job-text', rows: '5', placeholder: 'It starts fresh each time, so say everything it needs.' });
+  const changes = h('input', { type: 'checkbox', checked: v.changes, onchange: () => ((v.changes = changes.checked), keep()) });
+  const when = h('div', { class: 'job-rhythm' });
+  const first = h('p', { class: 'job-first small', 'aria-live': 'polite' });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, job ? 'Save' : 'Schedule');
+
+  // The first run is worked out by the Mac, with the clock and the reader the job will really use.
+  let asking = null;
+  const say = (text, tone = '') => ((first.textContent = text), (first.className = `job-first small ${tone}`));
+  const ask = () => {
+    clearTimeout(asking);
+    const words = writeRhythm(v);
+    if (!words) return say(v.kind === 'days' && !v.days.length ? 'Pick at least one day.' : v.kind === 'custom' ? 'For example: every 2h · in 30m · 0 9 * * 1-5' : 'Pick a date and time.');
+    if (job && words === writeRhythm(start)) return say(job.enabled && job.next ? `Next run: ${moment(job.next)}` : 'Not running: resume it to start again.');
+    if (!state.cron.can.includes('next')) return say('');
+    say('…');
+    asking = setTimeout(async () => {
+      const key = crypto.randomUUID();
+      const got = await answered(key, () => command('cron', { action: 'next', schedule: words, key }, { quiet: true }));
+      if (words !== writeRhythm(v)) return; // changed meanwhile
+      if (got.error) say('');
+      else if (!got.understood) say('Your Mac does not understand this schedule.', 'warning');
+      else if (!got.next) say('That time is already in the past.', 'warning');
+      else say(`${job ? 'Next' : 'First'} run: ${moment(got.next)}`);
+    }, 350);
+  };
+  const shape = () => {
+    const pick = (kind) => ((v.kind = kind), keep(), shape());
+    const day = (d) => ((v.days = v.days.includes(d) ? v.days.filter((x) => x !== d) : DAYS.filter((x) => x === d || v.days.includes(x))), keep(), shape());
+    when.replaceChildren(
+      h('div', { class: 'job-kinds', role: 'group', 'aria-label': 'How often' }, KINDS.map(([kind, label]) => h('button', { type: 'button', class: v.kind === kind ? 'on' : '', 'aria-pressed': String(v.kind === kind), onclick: () => pick(kind) }, label))),
+      ...(v.kind === 'days'
+        ? [
+            h('div', { class: 'job-days', role: 'group', 'aria-label': 'Days' }, DAYS.map((d) => h('button', { type: 'button', class: v.days.includes(d) ? 'on' : '', 'aria-pressed': String(v.days.includes(d)), onclick: () => day(d) }, d[0].toUpperCase() + d.slice(1, 3)))),
+            labelled('At', field('input', 'time', { type: 'time' })),
+          ]
+        : v.kind === 'every'
+          ? [labelled('Every', h('select', { class: 'field', onchange: (e) => ((v.minutes = Number(e.target.value)), keep(), ask()) }, EVERY.map((m) => h('option', { value: String(m), selected: m === v.minutes }, everyLabel(m).replace('Every ', '').replace(/^hour$/, '1 hour')))))]
+          : v.kind === 'once'
+            ? [labelled('Date and time', field('input', 'at', { type: 'datetime-local' }))]
+            : [labelled('Schedule', field('input', 'text', { placeholder: 'every 2h', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' }))]),
+    );
+    ask();
+  };
+  shape();
+
+  const save = async (e) => {
+    e.preventDefault();
+    const words = writeRhythm(v);
+    if (!v.prompt.trim()) return prompt.focus();
+    if (!words) return toast(first.textContent || 'Choose when it runs.');
+    const fields = job ? changedFields(start, v, words) : { ws: v.ws, name: v.name.trim(), prompt: v.prompt.trim(), schedule: words, changes: v.changes };
+    if (job && !Object.keys(fields).length) return keepDraft(slot, null), closeSheet();
+    // It will change files later with nobody watching: said plainly, and asked once more.
+    const risky = v.changes && (!job || 'prompt' in fields || 'changes' in fields);
+    if (risky && !confirm(`This job may write and edit files and run ordinary commands in its folder, by itself, every time it runs. Risky commands are still never run. ${job ? 'Save' : 'Schedule'} it?`)) return;
+    const key = crypto.randomUUID();
+    state.cron.making = { key, slot };
     submit.disabled = true;
-    const sent = await command('cron', { action: 'create', ws: project.value, name: name.value.trim(), prompt: prompt.value.trim(), schedule: when, changes: changes.checked, confirmed: changes.checked, key });
-    // The Mac answers with the job (cron_created) or a toast saying what was wrong; the form stays for a fix.
+    const sent = await command('cron', { ...fields, action: job ? 'update' : 'create', ...(job ? { job: job.id } : {}), confirmed: risky, key });
+    // The Mac answers with the job (cron_created, cron_updated) or a toast saying what was wrong; the form stays for a fix.
     setTimeout(() => (submit.disabled = false), sent ? 1500 : 0);
   };
+  const reset = () => (keepDraft(slot, null), jobForm({ slot, title, start, job, projects }));
   sheet(
-    'New scheduled job',
+    title,
     h(
       'form',
-      { class: 'job-form', onsubmit: create },
-      project,
-      name,
-      prompt,
-      h('div', { class: 'job-when' }, rhythm, time),
-      other,
+      { class: 'job-form', onsubmit: save },
+      draft && h('p', { class: 'job-draft small' }, job ? 'Your unsaved changes are back.' : 'Your draft is back.', h('button', { type: 'button', onclick: reset }, job ? 'Discard' : 'Start over')),
+      project && labelled('Project', project),
+      labelled('Name', field('input', 'name', { placeholder: 'Optional', maxlength: '80' })),
+      labelled('What SEEKER should do', prompt),
+      h('div', { class: 'job-field' }, h('span', { class: 'job-label' }, 'When'), when, first),
       h('label', { class: 'row check job-changes' }, h('span', { class: 'ico', icon: 'pencil' }), h('span', { class: 'grow' }, h('span', { class: 'label' }, 'May change files'), h('span', { class: 'sub' }, 'Off: it only reads and reports.')), changes),
       h('div', { class: 'actions' }, submit),
     ),
   );
+}
+
+/** Only what an edit changed: a schedule sent again unchanged would start its rhythm over. */
+function changedFields(start, v, words) {
+  const fields = {};
+  if (v.name.trim() && v.name.trim() !== start.name) fields.name = v.name.trim();
+  if (v.prompt.trim() !== start.prompt.trim()) fields.prompt = v.prompt.trim();
+  if (words !== writeRhythm(start)) fields.schedule = words;
+  if (v.changes !== start.changes) fields.changes = v.changes;
+  return fields;
 }
 
 function settings() {

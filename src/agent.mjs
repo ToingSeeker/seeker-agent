@@ -687,6 +687,7 @@ export class Agent {
     const { ui } = this;
     const answer = ui.answerStream();
     let content = '';
+    let reportAt = 0; // where the text after the last tool starts: what came before is what it said while working
     let phase = null;
     let blocks = null;
     const toolCalls = [];
@@ -713,6 +714,7 @@ export class Agent {
           // Text again after a tool (one long request, as Claude Code makes): a new paragraph in what is kept,
           // or the steps' sentences run together in the reply a job, the phone or the history shows.
           if (phase === 'tool' && content.trim() && !/\n\s*\n\s*$/.test(content) && !/^\s*\n\s*\n/.test(msg.content)) content += '\n\n';
+          if (phase === 'tool') reportAt = content.length;
           phase = 'content';
           content += msg.content;
           answer.push(msg.content);
@@ -757,6 +759,7 @@ export class Agent {
     if (!toolCalls.length && content.includes('<tool_call>')) toolCalls.push(...parseTextToolCalls(content));
     // Every call needs an id so its result can be matched to it, whichever provider reads the history next.
     for (const call of toolCalls) call.id ||= `call_${(this.callCount = (this.callCount ?? 0) + 1)}_${Date.now().toString(36)}`;
+    this.lastAnswer = { content, reportAt };
     return { content, toolCalls, blocks };
   }
 
