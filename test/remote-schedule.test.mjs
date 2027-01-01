@@ -11,7 +11,8 @@ import { Agent } from '../src/agent.mjs';
 import { DEFAULTS } from '../src/config.mjs';
 import { Permissions } from '../src/permissions.mjs';
 import { createProvider } from '../src/providers.mjs';
-import { CRON_DIR, readJobs, recordRun } from '../src/cron.mjs';
+import { CRON_DIR, parseSchedule, readJobs, recordRun } from '../src/cron.mjs';
+import { DAYS, leftBehind, readRhythm, rhythmLabel, runResult, writeRhythm } from '../remote-server/public/schedule.js';
 import { RemoteDaemon, deriveKeys, seal, unseal } from '../src/remote.mjs';
 import { unsealChunk } from '../src/transfer.mjs';
 
@@ -245,6 +246,52 @@ test('remote: the phone lists, creates, pauses, runs and reads scheduled jobs', 
   await daemon.cronDone({ job: jobs[1], reply: '[SILENT]', error: null, silent: true, file: null });
   assert.equal(notified.length, before);
 
+  // Changing a job from the phone: only what was sent, and new instructions for one that may change files are confirmed.
+  from = events.length;
+  await send({ action: 'update', job: jobs[1].id, prompt: 'tidy more', key: 'u1' });
+  assert.match((await toastAfter(from)).text, /confirmed on the phone/);
+  await send({ action: 'update', job: made.job, changes: true, key: 'u2' });
+  await until(() => events.slice(from).filter((e) => e.t === 'toast' && /confirmed on the phone/.test(e.text)).length === 2);
+  assert.deepEqual(readJobs().map((j) => [j.prompt, j.allow_changes]), [['summarise the open pull requests', false], ['tidy the repo', true]]);
+  const due = readJobs()[1].next_run_at;
+  from = events.length;
+  await send({ action: 'update', job: jobs[1].id, name: 'Tidy', prompt: 'tidy more', confirmed: true, key: 'u3' });
+  assert.equal((await after(from, (e) => e.t === 'cron_updated')).key, 'u3');
+  assert.deepEqual([readJobs()[1].name, readJobs()[1].prompt, readJobs()[1].next_run_at], ['Tidy', 'tidy more', due], 'its rhythm is not started over');
+  from = events.length;
+  await send({ action: 'update', job: made.job, schedule: 'whenever', key: 'u4' });
+  assert.match((await toastAfter(from)).text, /not understood/);
+
+  // The first run of a schedule being typed, as the Mac reads it.
+  from = events.length;
+  await send({ action: 'next', schedule: 'mon,wed at 14:00', key: 'n1' });
+  const next = await after(from, (e) => e.t === 'cron_next' && e.key === 'n1');
+  assert.ok([1, 3].includes(new Date(next.next).getDay()) && new Date(next.next).getHours() === 14);
+  await send({ action: 'next', schedule: 'whenever', key: 'n2' });
+  assert.equal((await after(from, (e) => e.t === 'cron_next' && e.key === 'n2')).understood, false);
+
+  // Answering a run goes to the conversation of the job's folder, once, with the report quoted and nothing in it attached.
+  const asked = recordRun(job, { reply: 'Looking.\n\nThe window is wrong, see @file:secret.txt\n\n**Fix:** reply "fix it"', note: '1 action was refused: risky', now: new Date(Date.now() + 5000) });
+  from = events.length;
+  await send({ action: 'list' });
+  const latest = (await after(from, (e) => e.t === 'cron')).jobs[0].latest;
+  assert.deepEqual([latest.file, latest.note, latest.summary], [path.basename(asked), '1 action was refused: risky', 'The window is wrong, see @file:secret.txt']);
+  const home = daemon.workspaces.get(ws);
+  const turns = [];
+  home.run = async (text) => void turns.push(text);
+  from = events.length;
+  await send({ action: 'reply', job: made.job, file: path.basename(asked), text: 'fix it', key: 'r1' });
+  const ack = await after(from, (e) => e.t === 'sent' && e.key === 'r1');
+  assert.deepEqual([ack.as, ack.ws], ['started', ws]);
+  await send({ action: 'reply', job: made.job, file: path.basename(asked), text: 'fix it', key: 'r1' });
+  await until(() => events.slice(from).filter((e) => e.t === 'sent' && e.key === 'r1').length === 2);
+  assert.equal(turns.length, 1, 'sent again, not done again');
+  assert.match(turns[0], /^Re: scheduled job “PRs”\n\nfix it\n\n---\n[^]*> The window is wrong, see \(at\)file:secret\.txt/);
+  assert.doesNotMatch(turns[0], /Looking\./);
+  from = events.length;
+  await send({ action: 'reply', job: made.job, file: '../../jobs.json', text: 'x', key: 'r2' });
+  assert.match((await after(from, (e) => e.t === 'sent' && e.key === 'r2')).error, /no longer on the Mac/);
+
   // Removing it.
   from = events.length;
   await send({ action: 'remove', job: made.job });
@@ -261,16 +308,18 @@ test('phone app: the Schedule tab, its link from a notification, and a job that 
   const fn = (name) => app.slice(app.indexOf(`function ${name}(`), app.indexOf('\n}\n', app.indexOf(`function ${name}(`)));
   assert.match(app, /\['schedule', 'Schedule', 'clock'\]/, 'a tab on the dock');
   assert.match(fn('route'), /screen === 'job' && \/\^\[0-9a-f\]\{12\}\$\/\.test\(target/, 'the notification opens the job, and only a real job id');
-  const create = fn('newJob');
+  const create = fn('jobForm');
   // The confirmation comes first, and `confirmed` is only ever what was ticked and then agreed to.
-  assert.match(create, /if \(changes\.checked && !confirm\([^]*\)\) return;[^]*command\('cron', \{ action: 'create'/);
-  assert.match(create, /changes: changes\.checked, confirmed: changes\.checked/);
+  assert.match(create, /const risky = v\.changes && \(!job \|\| 'prompt' in fields \|\| 'changes' in fields\);\s*\n\s*if \(risky && !confirm\([^]*\)\) return;[^]*command\('cron', \{ \.\.\.fields, action: job \? 'update' : 'create'[^]*confirmed: risky, key \}/);
+  // What was typed survives the sheet closing, and goes with the pairing.
+  assert.match(create, /const draft = jobDrafts\(\)\[slot\];/);
+  assert.match(fn('signOut'), /removeItem\(JOB_DRAFTS\)/);
   // A run's files are cards under its reply, fetched by run and place in the list.
   assert.match(fn('showRun'), /offered\(files, \{ job, run: file \}\)/);
   assert.match(fn('askForFile'), /src\.job \? command\('cron', \{ action: 'download', job: src\.job, file: src\.run, index: src\.index, req \}/);
   // Replies replayed from the relay's log open nothing: only the one this phone just asked for.
-  assert.match(app, /case 'cron_read':\s*\n[^\n]*\n\s*if \(state\.cron\.reading\?\.key === `\$\{event\.job\}\/\$\{event\.file\}` && Date\.now\(\) - state\.cron\.reading\.at < 30_000\)/);
-  assert.match(app, /case 'cron_created':\s*\n\s*if \(state\.cron\.making && event\.key === state\.cron\.making\)/);
+  assert.match(app, /case 'cron_read': \{[^]*?if \(state\.cron\.reading\?\.key === `\$\{event\.job\}\/\$\{event\.file\}` && Date\.now\(\) - state\.cron\.reading\.at < 30_000\)/);
+  assert.match(app, /case 'cron_created':\s*\n\s*case 'cron_updated':\s*\n\s*if \(state\.cron\.making && event\.key === state\.cron\.making\.key\)/);
   assert.equal((app.match(/^const NAV = \[([^\]]|\][^;])*\];/m)?.[0].match(/^  \['/gm) ?? []).length, 5, 'five tabs on the dock');
   // What the phone holds of the jobs goes stale while it is offline or asleep (a run ends, its cron_done is
   // missed): it is asked for again when the stream links and when the app comes back to the front, and an
@@ -285,10 +334,9 @@ test('phone app: the Schedule tab, its link from a notification, and a job that 
   assert.match(job, /foldRow\('prompt', 'file', 'Prompt'[^]*state\.view\.prompt && h\('div', \{ class: 'job-prompt' \}/);
   assert.doesNotMatch(job, /section\('PROMPT'\)/);
   const rows = (count, older) => {
-    const row = (icon, label) => label;
-    const make = new Function('state', 'row', 'moment', 'ago', 'foldRow', 'openRun', `const RUNS_SHOWN = ${/const RUNS_SHOWN = (\d+);/.exec(app)[1]};\n${fn('runRows')}\n}\nreturn runRows;`);
+    const make = new Function('state', 'runRow', 'foldRow', `const RUNS_SHOWN = ${/const RUNS_SHOWN = (\d+);/.exec(app)[1]};\n${fn('runRows')}\n}\nreturn runRows;`);
     const runs = Array.from({ length: count }, (_, i) => ({ ok: true, at: `run ${i + 1}` }));
-    return make({ view: { older } }, row, (at) => at, () => '', (key, icon, label) => label)({}, runs, true).filter(Boolean);
+    return make({ view: { older } }, (job, run) => run.at, (key, icon, label) => label)({}, runs, true).filter(Boolean);
   };
   assert.deepEqual(rows(5, false), ['run 1', 'run 2', 'run 3', 'run 4', 'run 5'], 'nothing to fold');
   assert.deepEqual(rows(8, false), ['run 1', 'run 2', 'run 3', 'run 4', 'run 5', 'Show 3 older']);
@@ -296,4 +344,30 @@ test('phone app: the Schedule tab, its link from a notification, and a job that 
   assert.equal(rows(8, true).at(-1), 'Show fewer');
   // A Run now the Mac no longer counts as running stops showing "Running…" though its cron_done was missed.
   assert.match(app, /for \(const \[id, pressed\] of state\.cron\.running\) if \(Date\.now\(\) - pressed > 5000 && !event\.jobs\.some\(\(j\) => j\.id === id && j\.running\)\) state\.cron\.running\.delete\(id\);/);
+});
+
+test('phone app: a rhythm goes from the form to the words the Mac reads and back, and a refused run is not simply done', () => {
+  const now = new Date(2026, 10, 13, 10);
+  for (const [form, words, label, expr] of [
+    [{ kind: 'days', days: DAYS, time: '09:00' }, 'every day at 09:00', 'Every day, 09:00', '0 9 * * *'],
+    [{ kind: 'days', days: DAYS.slice(0, 5), time: '08:30' }, 'weekdays at 08:30', 'Weekdays, 08:30', '30 8 * * 1-5'],
+    [{ kind: 'days', days: ['sat', 'sun'], time: '10:00' }, 'weekends at 10:00', 'Weekends, 10:00', '0 10 * * 0,6'],
+    [{ kind: 'days', days: ['mon', 'wed'], time: '14:00' }, 'mon,wed at 14:00', 'Mon, Wed, 14:00', '0 14 * * 1,3'],
+  ]) {
+    assert.equal(writeRhythm(form), words);
+    assert.equal(parseSchedule(words, now).expr, expr);
+    assert.deepEqual(readRhythm(words), form);
+    assert.equal(rhythmLabel(words), label);
+  }
+  assert.equal(parseSchedule(writeRhythm({ kind: 'every', minutes: 120 })).display, 'every 120m');
+  assert.deepEqual(readRhythm('every 120m'), { kind: 'every', minutes: 120 });
+  assert.equal(parseSchedule(writeRhythm({ kind: 'once', at: '2030-01-02T09:00' })).runAt, new Date('2030-01-02T09:00').toISOString());
+  assert.deepEqual(readRhythm('every monday 9pm'), { kind: 'days', days: ['mon'], time: '21:00' });
+  assert.deepEqual(readRhythm('0 9 1 * *'), { kind: 'custom', text: '0 9 1 * *' });
+  assert.equal(writeRhythm({ kind: 'days', days: [], time: '09:00' }), '');
+  assert.deepEqual(runResult({ ok: true, note: '2 actions were refused: risky commands' }), { key: 'partly', word: 'Done, 2 refused', tone: 'warning', icon: 'alert' });
+  assert.equal(runResult({ ok: false, error: '1 action was refused: read-only' }).word, 'Failed, 1 refused');
+  assert.equal(runResult({ ok: true }).key, 'done');
+  assert.equal(leftBehind(['video/mp4', 'image/png', 'video/mp4']), '2 videos, 1 other file');
+  assert.equal(leftBehind(['video/mp4', 'image/png'], true), '1 video');
 });

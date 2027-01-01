@@ -7054,11 +7054,142 @@ button.hero-bot:focus-visible {
 .job-reply {
   overflow-wrap: anywhere;
 }
-.run-failed {
+.run-notes {
+  margin: 14px 0 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--sk-border-subtle);
+}
+.run-notes summary {
+  justify-content: center;
+  min-height: 44px;
+  color: var(--sk-text-secondary);
+  font-size: 13.5px;
+}
+.run-notes summary::after {
+  top: 16px;
+}
+.run-notes[open] summary::after {
+  top: 20px;
+}
+.run-notes .prose {
+  color: var(--sk-text-secondary);
+}
+/* The list: when a job runs on one line, how it last went on the next. */
+.job-row {
+  padding: 12px 12px 12px 14px;
+  text-align: left;
+}
+.job-row .grow,
+.run-row .grow {
+  min-width: 0;
+}
+.job-top {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.job-top .label {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.job-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 5px;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.job-line .ico {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+}
+.job-line .quiet {
+  color: var(--sk-text-secondary);
+}
+.job-line.success .ico,
+.run-head .success,
+.run-row .ico.success {
+  color: var(--sk-success);
+}
+.job-line.warning,
+.run-head .warning,
+.run-row .warning {
+  color: var(--sk-warning);
+}
+.job-line.danger,
+.run-head .danger,
+.run-row .danger {
   color: var(--sk-danger);
 }
-.run-note {
+.section .value.warning {
   color: var(--sk-warning);
+  font-size: 12px;
+}
+.job-latest,
+.job-latest:is(.success, .warning, .danger) {
+  color: var(--sk-text-primary); /* the tone is its edge and its heading, not its text */
+}
+.job-latest {
+  padding: 14px;
+  border: 1px solid var(--sk-border);
+  border-radius: var(--sk-radius-lg);
+  background: var(--sk-surface);
+}
+.job-latest.warning {
+  border-color: color-mix(in srgb, var(--sk-warning) 45%, var(--sk-border));
+}
+.job-latest.danger {
+  border-color: color-mix(in srgb, var(--sk-danger) 45%, var(--sk-border));
+}
+.job-latest .actions.even {
+  margin-top: 14px;
+}
+.run-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.run-head .ico {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.run-head .small {
+  margin-left: auto;
+}
+.run-summary {
+  margin: 10px 0 0;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.run-why {
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  border-radius: var(--sk-radius-md);
+  background: var(--sk-warning-soft);
+  color: var(--sk-text-primary);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.run-why.danger {
+  background: color-mix(in srgb, var(--sk-danger) 12%, transparent);
+}
+/* Within reach however long the reply is. */
+.run-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-bottom: 0;
+  padding: 18px 0 4px;
+  background: linear-gradient(transparent, var(--sk-bg) 35%);
+  box-shadow: 0 40px 0 var(--sk-bg); /* the sheet's own padding below, where the text would show again */
 }
 /* A field is a pill; a box of several lines is not, or its corners eat the text. */
 .job-form .job-text {
@@ -7071,18 +7202,6 @@ button.hero-bot:focus-visible {
   font-size: 16px;
   line-height: 1.45;
 }
-.job-when {
-  display: flex;
-  gap: 8px;
-}
-.job-when .field {
-  flex: 1 1 0;
-  min-width: 0;
-}
-.job-when .field[hidden],
-.job-form .field[hidden] {
-  display: none;
-}
 .job-form select.field {
   appearance: none;
   -webkit-appearance: none;
@@ -7090,6 +7209,76 @@ button.hero-bot:focus-visible {
 .job-form .job-changes {
   margin-top: 10px;
   padding-left: 2px;
+}
+
+.job-field {
+  display: block;
+  margin-top: 14px;
+}
+.job-label {
+  display: block;
+  color: var(--sk-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+.job-field .field {
+  margin-top: 6px;
+}
+.job-rhythm .job-field {
+  margin-top: 10px;
+}
+.job-kinds,
+.job-days {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+.job-days {
+  gap: 4px;
+}
+.job-kinds button,
+.job-days button {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 2px;
+  border: 1px solid var(--sk-border);
+  border-radius: var(--sk-radius-md);
+  color: var(--sk-text-secondary);
+  font-size: 13px;
+}
+.job-kinds button.on,
+.job-days button.on {
+  border-color: var(--sk-primary);
+  background: color-mix(in srgb, var(--sk-primary) 16%, transparent);
+  color: var(--sk-text-primary);
+  font-weight: 600;
+}
+.job-first {
+  min-height: 20px;
+  margin: 8px 0 0;
+  color: var(--sk-text-secondary);
+}
+.job-first.warning {
+  color: var(--sk-warning);
+}
+.job-draft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  padding-left: 12px;
+  border-radius: var(--sk-radius-md);
+  background: var(--sk-warning-soft);
+}
+.job-draft button {
+  min-height: 44px;
+  padding: 0 14px;
+  color: var(--sk-primary);
+  font-weight: 600;
 }
 
 /* ── Checklist: the project's deliverables, a session tab ───────────────── */

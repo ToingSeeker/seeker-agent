@@ -261,8 +261,15 @@ export function manageJobs(args, { cwd, now = new Date() }) {
       const schedule = parseSchedule(args.schedule, now);
       const next = schedule && nextRun(schedule, now);
       if (!next) return { success: false, error: "'schedule' was not understood, or is in the past." };
+      const wasOnce = job.schedule.kind === 'once';
       Object.assign(job, { schedule, next_run_at: next });
       if (schedule.kind === 'once') job.repeat = { times: 1, completed: 0 };
+      else if (wasOnce) job.repeat = { times: null, completed: job.repeat.completed };
+      // A job that had run its course starts again on its new schedule; a paused one stays paused.
+      if (job.state === 'completed') {
+        if (job.repeat.times !== null) job.repeat.completed = 0;
+        Object.assign(job, { enabled: true, state: 'scheduled' });
+      }
     }
     if (args.name !== undefined) job.name = String(args.name).trim() || job.name;
     if (args.allow_changes !== undefined) job.allow_changes = args.allow_changes === true || args.allow_changes === 'true';
@@ -329,12 +336,42 @@ export function isSilent(reply) {
   return !lines.length || token(lines[0]) || token(lines.at(-1));
 }
 
-/** Saves a run's reply and status ("ok", "ok · note: …" or "failed: …"). Returns the file the reply was written to. */
-export function recordRun(job, { reply, error = null, note = null, now = new Date() }) {
+// Written in a saved run where its report starts, past what was said between the steps. Never shown.
+const REPORT_MARK = '<!-- seeker:report -->';
+
+const structured = (para) => /^(#{1,6}\s|\*\*|[-*•]\s|\d+[.)]\s|\/|~\/|\||```)/.test(para);
+
+/**
+ * Where the report starts in a reply that does not say: a run's remarks between its steps are plain
+ * sentences, and its report has headings, bold titles, lists or file names, usually after one opening
+ * paragraph. 0 when the reply is all of one kind, so nothing is set apart on a guess.
+ */
+export function reportStart(reply) {
+  const paras = [...String(reply).matchAll(/\S[^]*?(?=\n\s*\n|$(?![^]))/g)];
+  const first = paras.findIndex((p) => structured(p[0]));
+  if (first < 1) return 0;
+  return paras[/^#/.test(paras[first][0]) ? first : first - 1].index;
+}
+
+/** A report in a sentence or two, for a list: its first plain paragraph without its marks, cut at a word. */
+export function summarize(report, max = 240) {
+  const paras = String(report).split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const pick = paras.find((p) => !/^(#{1,6}\s|\/|~\/|\||```)/.test(p)) ?? paras[0] ?? '';
+  const text = pick.replace(/^#{1,6}\s+/gm, '').replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max).replace(/\s+\S*$/, '')}…` : text;
+}
+
+/**
+ * Saves a run's reply and status ("ok", "ok · note: …" or "failed: …"). `reportAt` is where its report
+ * starts in the reply, when that is known. Returns the file the reply was written to.
+ */
+export function recordRun(job, { reply, reportAt = null, error = null, note = null, now = new Date() }) {
   const dir = path.join(CRON_DIR, 'output', job.id);
   fs.mkdirSync(dir, { recursive: true });
+  // Marked only where reading the reply's shape (reportStart) would get it wrong.
+  const marked = reply && reportAt != null && reportAt !== reportStart(reply) ? `${reply.slice(0, reportAt)}${REPORT_MARK}${reply.slice(reportAt)}` : reply;
   const file = path.join(dir, `${now.toISOString().replace(/[:.]/g, '-')}.md`);
-  fs.writeFileSync(file, `# ${job.name}\n\n${now.toISOString()} · ${error ? `failed: ${error}` : note ? `ok · note: ${note}` : 'ok'}\n\n${reply || '(no reply)'}\n`);
+  fs.writeFileSync(file, `# ${job.name}\n\n${now.toISOString()} · ${error ? `failed: ${String(error).replace(/\s+/g, ' ').trim()}` : note ? `ok · note: ${note}` : 'ok'}\n\n${reply ? marked : '(no reply)'}\n`);
   const jobs = readJobs();
   const stored = jobs.find((j) => j.id === job.id);
   if (stored) {
@@ -353,7 +390,18 @@ const RUN_MAX_BYTES = 64 * 1024; // sent to the phone through the relay's log, s
 /** When the run saved in `file` happened, from its name. */
 const runTime = (file) => file.slice(0, -3).replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, 'T$1:$2:$3.$4Z');
 
-/** A job's saved runs, newest first: { file, at, ok, bytes }. Empty for an unknown id or a job never run. */
+/** A saved run's text as it is shown, and where in it the report starts. */
+function parseRun(raw) {
+  const mark = raw.indexOf(REPORT_MARK);
+  const text = mark < 0 ? raw : raw.slice(0, mark) + raw.slice(mark + REPORT_MARK.length);
+  const body = text.split('\n', 4).join('\n').length + 1; // past "# name", the status line and the blank ones
+  return { text, body, at: mark < 0 ? body + reportStart(text.slice(body)) : mark };
+}
+
+/**
+ * A job's saved runs, newest first: { file, at, ok, bytes, error, note, silent, summary }. Empty for an
+ * unknown id or a job never run.
+ */
 export function listRuns(id, limit = 50) {
   if (!JOB_ID.test(String(id))) return [];
   const dir = path.join(CRON_DIR, 'output', id);
@@ -372,20 +420,30 @@ export function listRuns(id, limit = 50) {
       const stat = fs.lstatSync(full);
       if (!stat.isFile()) return null;
       // The second line says how it went: "<time> · ok" or "<time> · failed: …".
-      const head = fs.readFileSync(full, 'utf8').slice(0, 2000).split('\n')[2] ?? '';
-      return { file, at: runTime(file), ok: !/ · failed: /.test(head), bytes: stat.size };
+      const { text, body, at } = parseRun(fs.readFileSync(full, 'utf8'));
+      const head = text.split('\n', 3)[2] ?? '';
+      const error = / · failed: (.*)$/.exec(head)?.[1] ?? null;
+      const note = error === null ? (/ · ok · note: (.*)$/.exec(head)?.[1] ?? null) : null;
+      const reply = text.slice(body).trim();
+      const silent = error === null && note === null && isSilent(reply);
+      return { file, at: runTime(file), ok: !/ · failed: /.test(head), bytes: stat.size, error, note, silent, summary: silent || reply === '(no reply)' ? '' : summarize(text.slice(at)) };
     })
     .filter(Boolean);
 }
 
 /** One saved run's text, or null when there is no such run. Long ones are cut short. */
-export function readRun(id, file) {
+export const readRun = (id, file) => readReply(id, file)?.text ?? null;
+
+/** One saved run: its text, and where in it the report starts (`at`); null when there is no such run. */
+export function readReply(id, file) {
   if (!JOB_ID.test(String(id)) || !RUN_FILE.test(String(file))) return null;
   const full = path.join(CRON_DIR, 'output', id, file);
   const stat = fs.lstatSync(full, { throwIfNoEntry: false });
   if (!stat?.isFile()) return null;
-  const text = fs.readFileSync(full, 'utf8');
-  return text.length > RUN_MAX_BYTES ? `${text.slice(0, RUN_MAX_BYTES)}\n\n… (cut short; the whole reply is on the Mac, in the job's folder under ~/.seeker/cron/output)` : text;
+  const { text, body, at } = parseRun(fs.readFileSync(full, 'utf8'));
+  if (text.length <= RUN_MAX_BYTES) return { text, at };
+  // Too long: what it said while working goes first, so the report is what arrives.
+  return { at: body, text: `${(text.slice(0, body) + text.slice(at)).slice(0, RUN_MAX_BYTES)}\n\n… (cut short; the whole reply is on the Mac, in the job's folder under ~/.seeker/cron/output)` };
 }
 
 /** A reply as it is shown to the user. */

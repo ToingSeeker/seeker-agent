@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { DEFAULTS, HOME_DIR } from '../src/config.mjs';
-import { CRON_DIR, delivered, isSilent, jobPrompt, listRuns, manageJobs, readRun, recordRun, nextCron, nextRun, parseCron, parseSchedule, readJobs, takeDueJobs } from '../src/cron.mjs';
-import { tick } from '../src/cron-runner.mjs';
+import { CRON_DIR, delivered, isSilent, jobPrompt, listRuns, manageJobs, readReply, readRun, recordRun, reportStart, summarize, nextCron, nextRun, parseCron, parseSchedule, readJobs, takeDueJobs } from '../src/cron.mjs';
+import { knownReport, tick } from '../src/cron-runner.mjs';
 import { Permissions } from '../src/permissions.mjs';
 
 const reset = () => fs.rmSync(CRON_DIR, { recursive: true, force: true });
@@ -304,4 +305,63 @@ test('/cron changes: off right away, on only with somebody at the terminal to ag
   assert.match(await run(`/cron changes ${id} maybe`), /\/cron changes <id> on\|off/);
   assert.match(await run('/cron changes 000000000000 off'), /No job with id/);
   assert.match(await run('/cron'), /read-only/);
+});
+
+test('a test file run directly, without --test, still gets a scratch home and not the real one', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seeker-direct-'));
+  const file = path.join(dir, 'direct.test.mjs');
+  fs.writeFileSync(file, `import { HOME_DIR } from ${JSON.stringify(new URL('../src/config.mjs', import.meta.url).href)};\nconsole.log(HOME_DIR);\n`);
+  const env = { ...process.env, HOME: dir };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.SEEKER_HOME;
+  const home = execFileSync(process.execPath, [file], { env, encoding: 'utf8' }).trim();
+  assert.notEqual(home, path.join(dir, '.seeker'));
+  assert.match(path.basename(home), /^seeker-test-home-/);
+});
+
+test('a saved run knows where its report starts, and the list says how it went in a sentence', () => {
+  reset();
+  const made = manageJobs({ action: 'create', prompt: 'x', schedule: 'every 1h', name: 'Report' }, { cwd: os.tmpdir() });
+  const job = readJobs().find((j) => j.id === made.job.job_id);
+  const notes = 'Reading the files first.\n\nOne check failed, trying again.\n\n';
+  const report = 'Both episodes are **ready**. Nothing was uploaded.\n\n**1. Short**\n/tmp/a.mp4';
+  // Read from the reply's shape when nobody said.
+  assert.equal(reportStart(notes + report), notes.length);
+  assert.equal(reportStart('One thought.\n\nAnother thought.'), 0, 'all of one kind: nothing is set apart');
+  assert.equal(summarize(report), 'Both episodes are ready. Nothing was uploaded.');
+  assert.ok(summarize('word '.repeat(200)).length <= 241);
+  // Said by the engine: kept where the shape would mislead, and never shown.
+  const plain = 'Looking around.\n\nAll is well, and nothing in the whole project needs your attention today at all.';
+  const at = plain.indexOf('All is');
+  const day = (n) => new Date(Date.UTC(2026, 10, n));
+  recordRun(job, { reply: plain, reportAt: at, now: day(1) });
+  recordRun(job, { reply: notes + report, note: '2 actions were refused: risky', now: day(2) });
+  recordRun(job, { reply: '', error: 'the model\nbroke', now: day(3) });
+  recordRun(job, { reply: '[SILENT]', now: day(4) });
+  const [silent, failed, noted, known] = listRuns(job.id);
+  assert.deepEqual([silent.silent, silent.summary], [true, '']);
+  assert.deepEqual([failed.ok, failed.error, failed.note, failed.summary], [false, 'the model broke', null, '']);
+  assert.deepEqual([noted.ok, noted.note, noted.summary], [true, '2 actions were refused: risky', 'Both episodes are ready. Nothing was uploaded.']);
+  assert.match(known.summary, /^All is well/);
+  const read = readReply(job.id, known.file);
+  assert.ok(read.text.slice(read.at).startsWith('All is well'));
+  assert.ok(!readRun(job.id, known.file).includes('seeker:report'));
+  // Too long to send whole: the report arrives, the remarks before it do not.
+  recordRun(job, { reply: `${'n'.repeat(70_000)}\n\n${report}`, reportAt: 70_002, now: day(5) });
+  const long = readReply(job.id, listRuns(job.id)[0].file);
+  assert.ok(long.text.slice(long.at).startsWith('Both episodes'));
+  // What the engine said is used only for the reply it belongs to, and not when only a word follows the last step.
+  assert.equal(knownReport(plain, { content: `\n${plain}`, reportAt: at + 1 }), at);
+  assert.equal(knownReport(plain, { content: 'other', reportAt: 3 }), null);
+  assert.equal(knownReport(`${report}\n\nDone.`, { content: `${report}\n\nDone.`, reportAt: report.length + 2 }), null);
+});
+
+test('changing the schedule of a job that had finished starts it again, without the one-run limit', () => {
+  reset();
+  const made = manageJobs({ action: 'create', prompt: 'x', schedule: 'in 1m' }, { cwd: os.tmpdir() });
+  takeDueJobs(new Date(Date.now() + 120_000));
+  assert.equal(readJobs()[0].state, 'completed');
+  manageJobs({ action: 'update', job_id: made.job.job_id, schedule: 'every day at 9am' }, { cwd: os.tmpdir() });
+  const [job] = readJobs();
+  assert.deepEqual([job.enabled, job.state, job.repeat.times], [true, 'scheduled', null]);
 });

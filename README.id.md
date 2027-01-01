@@ -336,12 +336,15 @@ dijaga agar tidak tidur selama `seeker remote` berjalan. Hentikan dengan Ctrl+C.
   posisi bacamu.
 - **Menyalin dari jawaban** — tiap blok di jawaban (caption, prompt, perintah) punya tombol **Copy** sendiri
   di pojok kanan atasnya: isi blok itu disalin persis apa adanya, lalu tombolnya sebentar bertuliskan Copied.
-- **Schedule** — tab tersendiri berisi job terjadwal di Mac: kapan tiap job jalan berikutnya, bagaimana run
-  terakhirnya, serta **Run now**, **Pause**/**Resume** dan **Remove**. **New** membuat job di project yang terbuka
-  dari sebuah prompt dan ritme (tiap hari, hari kerja, tiap Senin pada jam tertentu, tiap jam, sekali sejam lagi,
-  atau diketik seperti `every 2h` / `0 9 * * *`). Job yang boleh mengubah file ditanyakan sekali lagi di HP sebelum
-  dibuat. Di **Replies** jawaban tiap run bisa dibuka utuh, dengan Copy di tiap blok dan untuk seluruh jawaban;
-  notifikasi run yang selesai juga membukanya di sana. Lewat jalur ini hanya jawaban job yang tersimpan yang bisa dibaca.
+- **Schedule** — tab tersendiri berisi job terjadwal di Mac: kapan tiap job jalan berikutnya dan, di baris
+  sendiri, bagaimana run terakhirnya. Run yang selesai tapi ada aksi yang ditolak ditandai kuning (*Done, 2
+  refused*). Halaman job dibuka dengan hasil terbarunya: ringkasan, video, dan **Reply**, yang mengirim jawabanmu
+  beserta laporan itu ke percakapan folder job tersebut, tempat persetujuan muncul di HP. Di bawahnya ada
+  **Run now**, **Pause**/**Resume**, run sebelumnya, pengaturan dan prompt (terlipat), **Edit**, dan **Remove**.
+  Di balasan lengkap, catatan selama bekerja dilipat di bawah laporannya. **New** dan **Edit** memakai satu form:
+  pilih hari dan jam, interval, satu tanggal, atau ketik seperti `every 2h` / `0 9 * * *`, dan waktu run pertama
+  terlihat sebelum disimpan; ketikanmu tetap ada kalau form tertutup. Job yang boleh mengubah file ditanyakan
+  sekali lagi di HP sebelum dibuat atau prompt-nya diubah. Hanya jawaban job yang tersimpan yang bisa dibaca lewat sini.
 - **Mengirim saat agen bekerja** — pesan yang dikirim saat agen sibuk akan ditanya mau dibawa ke mana. *Queue next*
   menyimpannya di komputer (`~/.seeker/queue.json`) dan menjalankannya setelah tugas yang berjalan selesai,
   sesuai urutan kirim. *Steer current task* menyerahkannya ke tugas yang sedang berjalan, yang membacanya

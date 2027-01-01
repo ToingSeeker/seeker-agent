@@ -6,7 +6,7 @@
 // was refused (its work is in its folder; a refused extra does not undo it).
 import fs from 'node:fs';
 import { Agent } from './agent.mjs';
-import { isSilent, jobPrompt, readJobs, recordRun, takeDueJobs } from './cron.mjs';
+import { isSilent, jobPrompt, readJobs, recordRun, reportStart, takeDueJobs } from './cron.mjs';
 import { Permissions } from './permissions.mjs';
 import { createProvider } from './providers.mjs';
 import { loadSkills } from './skills.mjs';
@@ -33,8 +33,19 @@ export function refusalError(job, count) {
 }
 
 /**
- * Runs one job to completion.
- * @returns {Promise<{ job: object, reply: string, error: string|null, note: string|null, silent: boolean, file: string }>}
+ * Where the report starts in a run's reply, when the engine sent its whole run as one text (Claude Code
+ * does): past what it said between its steps. Null when that is not known, or what follows the last step
+ * is only a word or two, the report having come before it; the reply's own shape is then read instead.
+ */
+export function knownReport(reply, answer) {
+  if (!answer || answer.content.trim() !== reply) return null;
+  const at = Math.max(0, answer.reportAt - (answer.content.length - answer.content.trimStart().length));
+  return at > 0 && reply.slice(at).trim().length < 80 ? null : at;
+}
+
+/**
+ * Runs one job to completion. `report` is the reply without what was said between its steps.
+ * @returns {Promise<{ job: object, reply: string, report: string, error: string|null, note: string|null, silent: boolean, file: string }>}
  */
 export async function runJob(job, { config, info, now = new Date() }) {
   const errors = [];
@@ -42,6 +53,7 @@ export async function runJob(job, { config, info, now = new Date() }) {
   let reply = '';
   let error = null;
   let note = null;
+  let reportAt = null;
   try {
     if (!fs.existsSync(job.workdir)) throw new Error(`its folder ${job.workdir} no longer exists`);
     // 'auto' still asks about risky commands, and with nobody to ask, those are refused.
@@ -53,6 +65,7 @@ export async function runJob(job, { config, info, now = new Date() }) {
     const skills = loadSkills(job.workdir, config.skillDirs, { bundled: config.bundledSkills !== false });
     await agent.runTurn(jobPrompt(job, now, (name) => skills.find((s) => s.name === name)?.body ?? null));
     reply = ([...agent.messages].reverse().find((m) => m.role === 'assistant' && m.content?.trim())?.content ?? '').trim();
+    reportAt = knownReport(reply, agent.lastAnswer);
     if (errors.length) error = errors.join('; ').replace(/^Error:\s*/, '');
     else if (!reply) error = 'the model returned nothing';
     else if (permissions.refusals && job.allow_changes) note = refusalError(job, permissions.refusals);
@@ -61,9 +74,9 @@ export async function runJob(job, { config, info, now = new Date() }) {
     error = err.message;
   }
   if (error) note = null;
-  const file = recordRun(job, { reply, error, note, now });
+  const file = recordRun(job, { reply, reportAt, error, note, now });
   // A failed run is always reported; a quiet success is not, unless something was refused.
-  return { job, reply, error, note, silent: !error && !note && isSilent(reply), file };
+  return { job, reply, report: reply.slice(reportAt ?? reportStart(reply)), error, note, silent: !error && !note && isSilent(reply), file };
 }
 
 /**

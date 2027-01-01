@@ -1087,12 +1087,15 @@ kept awake while `seeker remote` runs. Stop it with Ctrl+C.
   the place you were reading.
 - **Copying from a reply** — every block in a reply (a caption, a prompt, a command) has its own **Copy**
   at its top right: it copies that block exactly as written and says Copied for a moment.
-- **Schedule** — a tab of its own with the Mac's scheduled jobs: when each runs next, how its last run went,
-  and **Run now**, **Pause**/**Resume** and **Remove**. **New** makes a job in an open project from a prompt and
-  a rhythm (every day, weekdays, every Monday at a time, every hour, once in an hour, or typed like
-  `every 2h` / `0 9 * * *`). A job that may change files is asked about once more on the phone before it is
-  made. Under **Replies** every run's answer opens in full, with Copy on each block and on the whole reply; the
-  notification of a finished run opens it there too. Only the jobs' own saved replies can be read this way.
+- **Schedule** — a tab of its own with the Mac's scheduled jobs: when each runs next and, on a line of its own,
+  how its last run went. A run that answered but had actions refused says so in amber (*Done, 2 refused*). A job's
+  page opens with its latest result: a summary, its videos and **Reply**, which sends your answer with that report
+  to the conversation of the job's folder, where approvals reach the phone. Below are **Run now**,
+  **Pause**/**Resume**, the earlier runs, the settings and prompt (folded), **Edit** and **Remove**. In a full
+  reply, what it said while working is folded under the report. **New** and **Edit** share one form: the days and
+  a time, an interval, one date, or typed like `every 2h` / `0 9 * * *`, with the first run shown before you save;
+  what you typed is kept if the form closes. A job that may change files is asked about once more on the phone
+  before it is made or its prompt is changed. Only the jobs' own saved replies can be read this way.
 - **Sending while it works** — a message sent while the agent is busy asks where it should go. *Queue next*
   keeps it on the computer (`~/.seeker/queue.json`) and runs it when the current task has completed, in the
   order sent. *Steer current task* hands it to the running task, which reads it before its next step; with
